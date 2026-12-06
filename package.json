@@ -11,7 +11,8 @@
     "lint": "eslint packages --ext .ts,.tsx",
     "size": "node scripts/size.mjs",
     "e2e": "node e2e/interaction.mjs",
-    "bench": "node packages/bench/src/run.mjs"
+    "bench": "node packages/bench/src/run.mjs",
+    "golden": "node e2e/golden.mjs"
   },
   "devDependencies": {
     "@changesets/cli": "^2.27.0",

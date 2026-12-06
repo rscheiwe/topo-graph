@@ -634,7 +634,7 @@ fn hash(p: vec2f) -> f32 { return fract(52.9829189 * fract(dot(floor(p), vec2f(0
     let falloff = max(0.0, 1.0 - vv / (radius * radius * 4.0));
     occ += max(0.0, d) / (vv + 1e-3 * radius * radius) * falloff * radius;
   }
-  let ao = clamp(1.0 - u.p3.x * occ * 2.0 / f32(N), 0.0, 1.0);
+  let ao = clamp(1.0 - u.p3.x * occ * 1.2 / f32(N), 0.25, 1.0);
   return vec4f(ao, ao, ao, 1.0);
 }
 `;
@@ -696,8 +696,8 @@ fn isNode(id: u32) -> bool { return id != PICK_NONE && (id & PICK_EDGE_BIT) == 0
     let aoDims = vec2i(textureDimensions(aoTex));
     let ap = px / 2;
     var s = 0.0; var wsum = 0.0;
-    for (var dy = 0; dy <= 1; dy++) {
-      for (var dx = 0; dx <= 1; dx++) {
+    for (var dy = -1; dy <= 1; dy++) {
+      for (var dx = -1; dx <= 1; dx++) {
         let q = clamp(ap + vec2i(dx, dy), vec2i(0), aoDims - 1);
         let qd = textureLoad(normalTex, clamp(q * 2, vec2i(0), dims - 1), 0).w;
         let w = exp(-abs(qd - nd.w) / max(nd.w * 0.02, 1e-4));

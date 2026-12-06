@@ -485,7 +485,7 @@ export class GraphView {
     const radius = Math.max(1e-3, vecLen(min, max) / 2);
     this.sceneBox = { min, max, radius };
     // AO radius scales with typical node size relative to scene
-    this.settings.aoRadius = Math.max(this.avgNodeSize() * 2.0, radius * 0.004);
+    this.settings.aoRadius = Math.max(this.avgNodeSize() * 1.2, radius * 0.002);
   }
 
   private avgNodeSize() {
