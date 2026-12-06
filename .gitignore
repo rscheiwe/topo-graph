@@ -11,3 +11,4 @@ test-results/
 playwright-report/
 bench-results/
 e2e/golden/*.actual.png
+.next/
