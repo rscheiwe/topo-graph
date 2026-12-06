@@ -85,6 +85,8 @@ export class WebGPUBackend implements RenderBackend {
   private visSprites!: GrowableBuffer;
   private visEdges!: GrowableBuffer;
   private args!: GPUBuffer;
+  private density!: GPUBuffer;
+  private splat = false;
   private argsReadback: GPUBuffer[] = [];
   private argsInit = new Uint32Array([4, 0, 0, 0, 4, 0, 0, 0, (EDGE_SEGS + 1) * 2, 0, 0, 0, 3, 0, 0, 0]);
   private packer = new Packer();
@@ -416,6 +418,8 @@ export class WebGPUBackend implements RenderBackend {
       reveal: tex(REVEAL_FMT),
       ao: tex(AO_FMT, 0.5),
     };
+    this.density?.destroy();
+    this.density = d.createBuffer({ label: 'edgeDensity', size: Math.max(16, Math.ceil(w / 2) * Math.ceil(h / 2) * 4), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.targetGen++;
   }
 
@@ -434,7 +438,7 @@ export class WebGPUBackend implements RenderBackend {
     this.bg = {
       // cull module bindings: 0 pos, 1 nattr, 2 eends, 3 eattr, 4 visNodes, 5 visSprites, 6 visEdges, 7 args, 8 ovr
       cullNodes: mk(this.pl.cullNodes, { 0: pos, 1: nattr, 4: B(this.visNodes.buffer), 5: B(this.visSprites.buffer), 7: B(this.args), 8: ovr }),
-      cullEdges: mk(this.pl.cullEdges, { 0: pos, 1: nattr, 2: eends, 3: eattr, 6: B(this.visEdges.buffer), 7: B(this.args), 8: ovr }),
+      cullEdges: mk(this.pl.cullEdges, { 0: pos, 1: nattr, 2: eends, 3: eattr, 6: B(this.visEdges.buffer), 7: B(this.args), 8: ovr, 9: B(this.density) }),
       // nodes module: 0 pos, 1 nattr, 2 vis, 3 ovr
       nodes: mk(this.pl.nodes, { 0: pos, 1: nattr, 2: B(this.visNodes.buffer), 3: ovr }),
       sprites: mk(this.pl.sprites, { 0: pos, 1: nattr, 2: B(this.visSprites.buffer), 3: ovr }),
@@ -444,7 +448,7 @@ export class WebGPUBackend implements RenderBackend {
       edgesDense: mk(this.pl.edgesDense, { 0: pos, 1: nattr, 2: eends, 3: eattr, 4: B(this.visEdges.buffer), 5: ovr }),
       arrows: mk(this.pl.arrows, { 0: pos, 1: nattr, 2: eends, 3: eattr, 4: B(this.visEdges.buffer), 5: ovr }),
       ssao: mk(this.pl.ssao, { 0: t.normal.createView() }),
-      composite: mk(this.pl.composite, { 0: t.color.createView(), 1: t.accum.createView(), 2: t.reveal.createView(), 3: t.ao.createView(), 4: t.id.createView(), 5: t.normal.createView() }),
+      composite: mk(this.pl.composite, { 0: t.color.createView(), 1: t.accum.createView(), 2: t.reveal.createView(), 3: t.ao.createView(), 4: t.id.createView(), 5: t.normal.createView(), 6: B(this.density) }),
     };
     this.bg.finalize = [d.createBindGroup({ layout: this.pl.finalize.getBindGroupLayout(1), entries: [{ binding: 7, resource: B(this.args) }] })];
     this.bindGen = this.bufGen;
@@ -497,7 +501,7 @@ export class WebGPUBackend implements RenderBackend {
     v4(p ? p.srcSlot : -1, p ? 1 : 0, 0, p ? p.snapSlot : -1);
     v4(p ? p.to[0] : 0, p ? p.to[1] : 0, p ? p.to[2] : 0, 0);
     v4(s.ao ? 1 : 0, s.outline ? 1 : 0, s.fog ? 1 : 0, s.bloom);
-    v4(this.overrideActive ? 1 : 0, 0, 0, 0);
+    v4(this.overrideActive ? 1 : 0, this.splat ? 1 : 0, 0, 0);
     this.device.queue.writeBuffer(this.uniform, 0, U);
   }
 
@@ -537,6 +541,8 @@ export class WebGPUBackend implements RenderBackend {
       this.applySize();
     }
     this.writeOverrides(f.overrides);
+    // splat when the graph is very edge-dense (hysteresis on the edge count)
+    this.splat = f.settings.edgeSplat && (this.edgeHW > 1_500_000 || (this.splat && this.edgeHW > 1_000_000));
     this.ensureBindGroups();
     this.writeUniforms(f);
     const d = this.device;
@@ -548,6 +554,7 @@ export class WebGPUBackend implements RenderBackend {
     this.device.queue.writeBuffer(this.args, 0, this.argsInit);
     const enc = d.createCommandEncoder({ label: 'frame' });
 
+    if (this.splat) enc.clearBuffer(this.density);
     // layout compute (GPU layout plugs in here)
     this.layoutRan = false;
     this.computeHook?.(enc);

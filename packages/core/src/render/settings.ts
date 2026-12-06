@@ -29,6 +29,8 @@ export interface RenderSettings {
   highlightActive: boolean;
   renderScale: number;
   newDuration: number; // seconds of "new" accent
+  /** density-splat sub-3px edges when the graph has > 1.5M edges (T39) */
+  edgeSplat: boolean;
 }
 
 export const QUALITY_PRESETS: Record<Exclude<QualityPreset, 'auto'>, Partial<RenderSettings>> = {
@@ -67,6 +69,7 @@ export function defaultSettings(): RenderSettings {
     highlightActive: false,
     renderScale: 1,
     newDuration: 0.8,
+    edgeSplat: true,
   };
 }
 

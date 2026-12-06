@@ -44,7 +44,7 @@ export interface Dataset {
  * Clustered "galaxy" graph: Gaussian clusters, edges mostly between spatial neighbours
  * (Morton order within a cluster) plus a few long-range bridges. O(n + E).
  */
-export function clusteredGraph(nodeCount: number, avgDegree = 5, dims: 2 | 3 = 3, seed = 7): Dataset {
+export function clusteredGraph(nodeCount: number, avgDegree = 5, dims: 2 | 3 = 3, seed = 7, sortEdges = true): Dataset {
   const r = rng(seed);
   const n = nodeCount;
   const clusters = Math.max(3, Math.round(Math.sqrt(n) / 6));
@@ -123,6 +123,20 @@ export function clusteredGraph(nodeCount: number, avgDegree = 5, dims: 2 | 3 = 3
     dst[e] = j;
     deg[i]++;
     deg[j]++;
+  }
+  if (sortEdges) {
+    // edge slots in source order: better memory locality for culling / drawing (CSR-like order)
+    const keys = new Uint32Array(src);
+    const idx = new Uint32Array(E);
+    for (let e = 0; e < E; e++) idx[e] = e;
+    const perm = Array.from(idx).sort((a, b) => keys[a] - keys[b]);
+    const s2 = new Uint32Array(E), d2 = new Uint32Array(E);
+    for (let k = 0; k < E; k++) {
+      s2[k] = src[perm[k]];
+      d2[k] = dst[perm[k]];
+    }
+    src.set(s2);
+    dst.set(d2);
   }
   for (let i = 0; i < n; i++) size[i] = 0.55 + Math.min(4, Math.sqrt(deg[i]) * 0.28);
   const label: string[] = new Array(n);

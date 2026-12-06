@@ -63,6 +63,7 @@ ${PRELUDE}
 @group(1) @binding(6) var<storage, read_write> visEdges: array<u32>;
 @group(1) @binding(7) var<storage, read_write> args: array<atomic<u32>>;
 @group(1) @binding(8) var<storage, read> ovr: array<vec4f>;
+@group(1) @binding(9) var<storage, read_write> density: array<atomic<u32>>;
 
 fn nsizeOf(i: u32) -> f32 { return bitcast<f32>(nattr[i].y); }
 fn nflagsOf(i: u32) -> u32 { return nattr[i].z; }
@@ -147,6 +148,16 @@ fn edgeVisible(e: u32) -> bool {
     if (hi.x < -1.0 - m || lo.x > 1.0 + m || hi.y < -1.0 - m || lo.y > 1.0 + m) { return false; }
     let lenPx = length((nb.xy - na.xy) * 0.5 * u.viewport.xy);
     if (lenPx < 0.35) { return false; }
+    // density splatting (T39): tiny edges in very dense views accumulate into a half-res buffer
+    if (u.p5.y > 0.5 && lenPx < 3.0 && (f & 0x69u) == 0u && !emphasized(nflagsOf(s)) && !emphasized(nflagsOf(d))) {
+      let mid = (na.xy + nb.xy) * 0.5;
+      let hw = vec2u(u32(ceil(u.viewport.x * 0.5)), u32(ceil(u.viewport.y * 0.5)));
+      let px = vec2i((mid * vec2f(0.5, -0.5) + 0.5) * vec2f(hw));
+      if (px.x >= 0 && px.y >= 0 && px.x < i32(hw.x) && px.y < i32(hw.y)) {
+        atomicAdd(&density[u32(px.y) * hw.x + u32(px.x)], u32(max(lenPx, 1.0) * 64.0));
+      }
+      return false;
+    }
   }
   return true;
 }
@@ -639,6 +650,7 @@ ${FULLSCREEN_VS}
 @group(1) @binding(3) var aoTex: texture_2d<f32>;
 @group(1) @binding(4) var idTex: texture_2d<u32>;
 @group(1) @binding(5) var normalTex: texture_2d<f32>;
+@group(1) @binding(6) var<storage, read> density: array<u32>;
 
 fn aces(x: vec3f) -> vec3f {
   let a = 2.51; let b = 0.03; let c = 2.43; let d = 0.59; let e = 0.14;
@@ -718,9 +730,20 @@ fn isNode(id: u32) -> bool { return id != PICK_NONE && (id & PICK_EDGE_BIT) == 0
     opaque = mix(opaque, opaque * (1.0 - u.p2.w), edge * select(0.5, 1.0, nodeHere));
   }
 
+  // splatted edge density (drawn under nodes)
+  var dens = 0.0;
+  if (u.p5.y > 0.5) {
+    let hw = vec2i(i32(ceil(f32(dims.x) * 0.5)), i32(ceil(f32(dims.y) * 0.5)));
+    let q = min(px / 2, hw - 1);
+    dens = f32(density[u32(q.y * hw.x + q.x)]) / 64.0;
+    let a = (1.0 - exp(-dens * u.p1.y * 0.35)) * (1.0 - col.a);
+    let ramp = mix(vec3f(0.18, 0.26, 0.40), vec3f(0.55, 0.70, 0.95), clamp(dens / 24.0, 0.0, 1.0));
+    opaque = mix(opaque, ramp, a);
+  }
+
   // weighted-blended OIT resolve (edges)
   let acc = textureLoad(accumTex, px, 0);
-  if (col.a < 1e-4 && acc.a < 1e-5) { return vec4f(linearToSrgb(u.bg.rgb), 1.0); }
+  if (col.a < 1e-4 && acc.a < 1e-5 && dens <= 0.0) { return vec4f(linearToSrgb(u.bg.rgb), 1.0); }
   let reveal = textureLoad(revealTex, px, 0).r;
   var c = opaque;
   if (acc.a > 1e-5) {
