@@ -13,6 +13,7 @@
     "e2e": "node e2e/interaction.mjs",
     "bench": "node packages/bench/src/run.mjs",
     "golden": "node e2e/golden.mjs"
+    ,"smoke": "pnpm --dir examples/next build && pnpm --dir examples/webpack build"
   },
   "devDependencies": {
     "@changesets/cli": "^2.27.0",

@@ -1,0 +1,1 @@
+{"name":"@topo-graph/example-webpack","private":true,"scripts":{"build":"webpack --mode production"},"dependencies":{"@topo-graph/core":"workspace:*"},"devDependencies":{"typescript":"^5.6.0","webpack":"^5.98.0","webpack-cli":"^6.0.1","ts-loader":"^9.5.2"}}

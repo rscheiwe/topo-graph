@@ -1,0 +1,1 @@
+self.__REACT_LOADABLE_MANIFEST='{"../../packages/core/dist/index.js -> ./backend-JFUSTSCT.js":{"id":3079,"files":["static/chunks/79.f25a81ad1e7cb0d2.js"]},"../../packages/core/dist/index.js -> ./backend-JPWMLXRS.js":{"id":9679,"files":["static/chunks/679.4d985e63dc7f32b3.js"]}}';
