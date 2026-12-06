@@ -2,7 +2,25 @@
   "name": "@topo-graph/example-vite",
   "private": true,
   "type": "module",
-  "scripts": { "dev": "vite --host 127.0.0.1 --port 5173", "build": "vite build", "preview": "vite preview --port 5173" },
-  "dependencies": { "@topo-graph/core": "workspace:*", "@topo-graph/react": "workspace:*", "react": "^18.3.1", "react-dom": "^18.3.1" },
-  "devDependencies": { "vite": "^5.4.0", "@vitejs/plugin-react": "^4.3.0", "@types/react": "^18.3.0", "@types/react-dom": "^18.3.0", "typescript": "^5.6.0" }
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "vite build",
+    "preview": "vite preview --port 5173"
+  },
+  "dependencies": {
+    "@topo-graph/core": "workspace:*",
+    "@topo-graph/react": "workspace:*",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "@topo-graph/r3f": "workspace:*",
+    "three": "^0.170.0",
+    "@react-three/fiber": "^8.17.0"
+  },
+  "devDependencies": {
+    "vite": "^5.4.0",
+    "@vitejs/plugin-react": "^4.3.0",
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0",
+    "typescript": "^5.6.0"
+  }
 }

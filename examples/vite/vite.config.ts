@@ -5,10 +5,11 @@ const r = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 export default defineConfig({
   plugins: [react()],
   resolve: {
-    dedupe: ['react', 'react-dom'],
+    dedupe: ['react', 'react-dom', 'three'],
     alias: [
       { find: /^@topo-graph\/core\/(.*)$/, replacement: r('../../packages/core/src/$1/index.ts') },
       { find: /^@topo-graph\/core$/, replacement: r('../../packages/core/src/index.ts') },
+      { find: /^@topo-graph\/r3f$/, replacement: r('../../packages/r3f/src/index.ts') },
       { find: /^@topo-graph\/react$/, replacement: r('../../packages/react/src/index.ts') },
     ],
   },
