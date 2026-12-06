@@ -45,10 +45,12 @@ Legend: ✅ done and verified · 🟡 partial or deviates · ❌ not started
 
 ## Acceptance metrics (Apple M3 ≈ Tier B, Chrome)
 
-See [performance.md](./performance.md). Short version: rendering at 1M/5M is near the Tier B targets (orbit p95 ~35 ms, 2D p95 ~28 ms). Store-bound metrics (P3 load, P11 heap, E1–E6 at 100k+) fail until the store rewrite lands. Golden-image tests (V1–V8) are not implemented; visual quality was checked by screenshots during development.
+See [performance.md](./performance.md). Short version: rendering at 1M/5M is near the Tier B targets (orbit p95 ~35 ms, 2D p95 ~28 ms). Store-bound metrics (P3 load, P11 heap, E1–E6 at 100k+) fail until the store rewrite lands. Golden-image tests cover V1 (sphere intersections), V4 (1-px edge fan), V6 (label overlap) and V8 (selection / new-element accent) on both backends (`pnpm golden`, SSIM ≥ 0.98). V2 (orbit flicker) and V3 (AO cost) aren't automated yet.
 
 ## Tests
 
 - `pnpm test`: store invariants, layout (Morton/radix, octree invariants, Barnes-Hut vs brute force, convergence, sleep, locality of heat, pinning), Arrow ingest, ELK plugin.
 - `pnpm e2e` (with `pnpm dev`): 14-step interaction suite; passes on WebGPU and WebGL2 in 2D and 3D.
+- `pnpm golden` (with `pnpm dev`): golden images, 4 scenes × 2 backends.
+- SSR: `renderToString(<GraphCanvas>)` in Node (no `window`) is a unit test.
 - `pnpm bench`: see above.
