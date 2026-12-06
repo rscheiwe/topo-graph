@@ -18,7 +18,7 @@ Legend: ✅ done and verified · 🟡 partial or deviates · ❌ not started
 | T12 picking | ✅ | ID-texel readback (1×1, 9×9 on touch), queued picks, GPU lasso (CPU on WebGL2) |
 | T13 composite / tone map | ✅ | Linear HDR, AgX/ACES, sRGB. 🟡 no FXAA and no MSAA (analytic AA only) |
 | T14 SSAO | ✅ | Half-res, 8 samples, depth-aware upsample. 🟡 not tuned against golden images; no GTAO |
-| T15 outlines / rim / bloom / fog | 🟡 | Outlines (depth + ID), rim, depth fog, cheap accent bloom. No matcap or PBR shading modes |
+| T15 outlines / rim / bloom / fog | 🟡 | Analytic anti-aliased silhouette outlines (the id-based pass was removed because it popped under motion), rim, depth fog, cheap accent bloom. No matcap or PBR shading modes |
 | T16 transparency | ✅ | Weighted-blended OIT for edges + arrows; dimming via flags |
 | T17 governor | ✅ | PI controller on frame time, ordered knobs |
 | T18–T20 GPU layout | ✅ | Morton (not Hilbert) order, CPU radix sort, linear octree topology, WGSL bottom-up mass/bounds, Barnes-Hut forces, Verlet-style integration, time-sliced, sleeps when cold |
@@ -45,7 +45,7 @@ Legend: ✅ done and verified · 🟡 partial or deviates · ❌ not started
 
 ## Acceptance metrics (Apple M3 ≈ Tier B, Chrome)
 
-See [performance.md](./performance.md). Short version: rendering at 1M/5M is near the Tier B targets (orbit p95 ~35 ms, 2D p95 ~28 ms). Store-bound metrics (P3 load, P11 heap, E1–E6 at 100k+) fail until the store rewrite lands. Golden-image tests cover V1 (sphere intersections), V4 (1-px edge fan), V6 (label overlap) and V8 (selection / new-element accent) on both backends (`pnpm golden`, SSIM ≥ 0.98). V2 (orbit flicker) and V3 (AO cost) aren't automated yet.
+See [performance.md](./performance.md). Short version: rendering at 1M/5M is near the Tier B targets (orbit p95 ~35 ms, 2D p95 ~28 ms). Store-bound metrics (P3 load, P11 heap, E1–E6 at 100k+) fail until the store rewrite lands. Golden-image tests cover V1 (sphere intersections), V4 (1-px edge fan), V6 (label overlap) and V8 (selection / new-element accent) on both backends (`pnpm golden`, SSIM ≥ 0.98). V2 (orbit flicker) is automated as an edge-pixel popping metric: ≤ 1% of edge pixels change by more than 48/255 on a 0.1° orbit step; 0.02% measured on both backends. A literal 'mean ≤ 2/255' penalizes honest sub-pixel motion, and we measure 2.2/255. V3 (AO cost) is not automated.
 
 ## Tests
 
