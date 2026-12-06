@@ -120,8 +120,13 @@ export class GraphView {
   }
 
   static async create(canvas: HTMLCanvasElement, store: GraphStore, opts: GraphViewOptions = {}): Promise<GraphView> {
+    // Serialize inits per canvas (React StrictMode mounts twice): a canvas context can only be
+    // configured by one device at a time.
+    const prev = initChain.get(canvas) ?? Promise.resolve();
     const v = new GraphView(canvas, store, opts);
-    await v.init();
+    const p = prev.catch(() => {}).then(() => v.init());
+    initChain.set(canvas, p.then(() => {}, () => {}));
+    await p;
     return v;
   }
 
@@ -678,6 +683,8 @@ export class GraphView {
 }
 
 /* ------------------------------------------------------------------ utils */
+
+const initChain = new WeakMap<HTMLCanvasElement, Promise<void>>();
 
 export async function createBackend(canvas: HTMLCanvasElement | OffscreenCanvas, want: 'auto' | BackendKind): Promise<RenderBackend> {
   const errors: string[] = [];

@@ -816,6 +816,11 @@ export class WebGPUBackend implements RenderBackend {
 
   dispose() {
     this.disposed = true;
+    try {
+      this.ctx?.unconfigure();
+    } catch {
+      /* ignore */
+    }
     this.targets && destroyTargets(this.targets);
     for (const b of [this.pos, this.nattr, this.eends, this.eattr, this.override, this.visNodes, this.visSprites, this.visEdges]) b?.destroy();
     this.device?.destroy();

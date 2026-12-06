@@ -5,6 +5,7 @@ const r = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 export default defineConfig({
   plugins: [react()],
   resolve: {
+    dedupe: ['react', 'react-dom'],
     alias: [
       { find: /^@topo-graph\/core\/(.*)$/, replacement: r('../../packages/core/src/$1/index.ts') },
       { find: /^@topo-graph\/core$/, replacement: r('../../packages/core/src/index.ts') },
