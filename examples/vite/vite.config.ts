@@ -13,6 +13,9 @@ export default defineConfig({
       { find: /^@topo-graph\/react$/, replacement: r('../../packages/react/src/index.ts') },
     ],
   },
-  build: { target: 'es2022' },
+  build: {
+    target: 'es2022',
+    rollupOptions: { input: { index: r('./index.html'), react: r('./react.html'), r3f: r('./r3f.html'), golden: r('./golden.html') } },
+  },
   worker: { format: 'es' },
 });
