@@ -26,4 +26,15 @@ describe('graph store scale invariants', () => {
     store.setNodeFlag([0, 1, 2], NodeFlag.PINNED, true);
     expect(store.takeDirty().nodes.flags).toEqual([{ start: 0, end: 3 }]);
   });
+
+  it('undoes moves at nonzero slots byte-for-byte and cascades node deletes', () => {
+    const store = createGraphStore({ nodes: { ids: [1, 2, 3], position: new Float32Array([0, 0, 0, 1, 2, 3, 4, 5, 6]) }, edges: { source: [1, 2], target: [2, 3] } });
+    store.apply({ type: 'move', ids: [2], positions: new Float32Array([9, 9, 9]) });
+    expect(store.history.undo()).toBe(true);
+    expect(Array.from(store.nodes.position.subarray(4, 8))).toEqual([1, 2, 3, 0]);
+    store.apply({ type: 'remove', nodeIds: [2] });
+    expect(store.edgeCount).toBe(0);
+    expect(store.history.undo()).toBe(true);
+    expect(store.edgeCount).toBe(2);
+  });
 });
