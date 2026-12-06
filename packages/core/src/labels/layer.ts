@@ -66,28 +66,44 @@ export class LabelLayer {
     return id === undefined ? '' : String(id);
   }
 
-  /** Priority order (descending), rebuilt lazily when the store changes. */
+  private orderTime = 0;
+
+  /**
+   * Priority candidates (descending), rebuilt lazily: at most every 2 s after store changes, in O(n)
+   * (sample a threshold for the top K, sort only the survivors) so edits at 1M never cause a long task.
+   */
   private ensureOrder() {
     const store = this.view.store;
-    if (this.orderVersion === store.version && this.order.length) return;
+    const now = performance.now();
+    if (this.order.length && (this.orderVersion === store.version || now - this.orderTime < 2000)) return;
     this.orderVersion = store.version;
+    this.orderTime = now;
     const n = store.nodeHighWater;
-    const K = Math.min(n, 50000);
+    const K = Math.min(n, Math.max(4000, this.opts.maxVisible * 4));
     const pr = this.opts.priority ?? 'size';
-    const key = new Float32Array(n);
     const custom = pr !== 'size' && pr !== 'degree' ? store.attr('node', pr) : undefined;
-    for (let i = 0; i < n; i++) {
-      if (store.nodes.flags[i] & NodeFlag.DEAD) {
-        key[i] = -Infinity;
-        continue;
-      }
-      key[i] = pr === 'degree' ? store.adjacency.degree(i) : custom ? Number(custom[i]) || 0 : store.nodes.size[i];
+    const F = store.nodes.flags, S = store.nodes.size;
+    const key = (i: number) => (pr === 'degree' ? store.adjacency.degree(i) : custom ? Number(custom[i]) || 0 : S[i]);
+    // threshold from a sample
+    let threshold = -Infinity;
+    if (n > K * 2) {
+      const sample: number[] = [];
+      const step = Math.max(1, Math.floor(n / 4096));
+      for (let i = 0; i < n; i += step) if (!(F[i] & NodeFlag.DEAD)) sample.push(key(i));
+      sample.sort((x, y) => y - x);
+      threshold = sample[Math.min(sample.length - 1, Math.floor((K * 1.5 * sample.length) / n))] ?? -Infinity;
     }
-    // partial selection of top K: sort indices by key (n log n is OK off the hot path for <= 1M)
-    const idx = new Uint32Array(n);
-    for (let i = 0; i < n; i++) idx[i] = i;
-    const arr = Array.from(idx).sort((a, b) => key[b] - key[a] || a - b);
-    this.order = Uint32Array.from(arr.slice(0, K));
+    const cand: number[] = [];
+    const keys: number[] = [];
+    for (let i = 0; i < n; i++) {
+      if (F[i] & NodeFlag.DEAD) continue;
+      const k = key(i);
+      if (k < threshold) continue;
+      cand.push(i);
+      keys.push(k);
+    }
+    const idx = cand.map((_, j) => j).sort((x, y) => keys[y] - keys[x] || cand[x] - cand[y]);
+    this.order = Uint32Array.from(idx.slice(0, K), (j) => cand[j]);
   }
 
   private measure(ctx: CanvasRenderingContext2D, t: string) {
