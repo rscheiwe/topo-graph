@@ -71,9 +71,17 @@ function editing(): [GraphStoreInit, GraphViewOptions, (api: any) => void] {
 const scenes: Record<string, () => [GraphStoreInit, GraphViewOptions, (api: any) => void]> = { spheres, edgeFan, labels, editing };
 const [init, opts, setup] = scenes[scene]();
 const store = createGraphStore(init);
-mount(document.getElementById('app')!, store, { ...opts, backend, pixelRatio: 1, background: '#0e0f13' }).then(({ api }) => {
+mount(document.getElementById('app')!, store, { ...opts, backend, pixelRatio: 1, background: '#0e0f13' }).then(({ api, view }) => {
   setup(api);
   (window as any).__tg_api = api;
-  // let pop-in animations finish, then signal readiness
-  setTimeout(() => ((window as any).__ready = true), 700);
+  // let pop-in animations and label fades settle, then signal readiness
+  const settle = () => {
+    if (view.labels?.animating) {
+      view.invalidate();
+      setTimeout(settle, 50);
+      return;
+    }
+    setTimeout(() => ((window as any).__ready = true), 100);
+  };
+  setTimeout(settle, 700);
 });
