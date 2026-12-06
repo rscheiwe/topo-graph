@@ -236,6 +236,8 @@ export interface GraphStoreInit {
     directed?: boolean;
     /** Fast path: source/target are already node indices into nodes.ids. */
     bySlot?: boolean;
+    /** Keep caller edge order during bulk initialization; default is stable source-slot order. */
+    preserveOrder?: boolean;
   };
   capacity?: { nodes?: number; edges?: number };
   dims?: Dims;

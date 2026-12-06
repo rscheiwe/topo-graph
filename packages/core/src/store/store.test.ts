@@ -37,4 +37,20 @@ describe('graph store scale invariants', () => {
     expect(store.history.undo()).toBe(true);
     expect(store.edgeCount).toBe(2);
   });
+
+  it('orders bulk edges by source while preserving edge identity', () => {
+    const store = createGraphStore({
+      nodes: { ids: new Uint32Array([0, 1, 2, 3]) },
+      edges: {
+        source: new Uint32Array([3, 1, 2]),
+        target: new Uint32Array([0, 3, 0]),
+        ids: ['e3', 'e1', 'e2'],
+        bySlot: true,
+      },
+    });
+    expect(Array.from(store.edges.src.subarray(0, 3))).toEqual([1, 2, 3]);
+    expect(store.edges.dst[store.edgeSlotOf('e3')]).toBe(0);
+    expect(store.edges.dst[store.edgeSlotOf('e1')]).toBe(3);
+    expect(store.edges.dst[store.edgeSlotOf('e2')]).toBe(0);
+  });
 });
