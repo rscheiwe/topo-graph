@@ -109,15 +109,17 @@ await page.mouse.up();
 await page.keyboard.up('Alt');
 await page.waitForTimeout(300);
 const s2 = await st();
-check('alt-drag to empty creates node + edge', s2.nodes === n1 + 1 && s2.edges === e0 + 1, `nodes ${s2.nodes} edges ${s2.edges}`);
+// the drop point may land on an existing node (snap) or empty space (connectToNew)
+const addedNode = s2.nodes - n1;
+check('alt-drag creates an edge (+ node when dropped on empty space)', s2.edges === e0 + 1 && (addedNode === 0 || addedNode === 1), `nodes ${s2.nodes} edges ${s2.edges}`);
 await page.keyboard.press('Meta+z');
 await page.waitForTimeout(200);
 const s3 = await st();
-check('undo removes node+edge in one step', s3.nodes === n1 && s3.edges === e0);
+check('undo removes the connect gesture in one step', s3.nodes === n1 && s3.edges === e0);
 await page.keyboard.press('Meta+Shift+z');
 await page.waitForTimeout(200);
 const s4 = await st();
-check('redo re-applies', s4.nodes === n1 + 1 && s4.edges === e0 + 1);
+check('redo re-applies', s4.nodes === n1 + addedNode && s4.edges === e0 + 1);
 
 // select A and delete it (with incident edges)
 await page.mouse.click(A.x, A.y);

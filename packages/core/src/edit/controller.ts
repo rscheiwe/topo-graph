@@ -184,6 +184,10 @@ export class EditController {
   private begin(s: Extract<State, { kind: 'pressing' }>, hit: GraphEvent, x: number, y: number) {
     const e = s.e;
     const editing = this.opts.enabled;
+    if (e.shiftKey && s.button === 0 && !(this.opts.connectModifier === 'shift' && hit.kind === 'node')) {
+      this.state = { kind: 'lasso', pts: [[s.x, s.y], [x, y]], add: e.metaKey || e.ctrlKey };
+      return;
+    }
     if (hit.kind === 'node' && editing && this.opts.connectOn === 'drag-from-node' && this.modifierHeld(e)) {
       this.state = { kind: 'connect', src: hit.slot!, x, y, snap: -1 };
       this.view.store.setNodeFlag([hit.slot!], NodeFlag.DRAGGING, true);
@@ -192,10 +196,6 @@ export class EditController {
     if (hit.kind === 'node' && editing && s.button === 0) {
       this.startDrag(hit.slot!, s.x, s.y);
       this.dragTo(this.state as Extract<State, { kind: 'drag' }>, x, y);
-      return;
-    }
-    if (e.shiftKey && s.button === 0) {
-      this.state = { kind: 'lasso', pts: [[s.x, s.y], [x, y]], add: e.metaKey || e.ctrlKey };
       return;
     }
     const pan = s.button === 2 || s.button === 1 || e.ctrlKey || e.metaKey || this.view.camera.mode === '2d';

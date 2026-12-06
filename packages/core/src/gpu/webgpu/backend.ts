@@ -680,8 +680,17 @@ export class WebGPUBackend implements RenderBackend {
 
   /* -------------------------------------------------------------- picking */
 
-  async pick(x: number, y: number, radiusPx = 0): Promise<number> {
-    if (!this.targets || this.pickBusy) return PICK_NONE;
+  private pickQueue: Promise<unknown> = Promise.resolve();
+
+  /** Picks are serialized on one staging buffer; concurrent callers queue (never dropped). */
+  pick(x: number, y: number, radiusPx = 0): Promise<number> {
+    const p = this.pickQueue.then(() => this.pickNow(x, y, radiusPx));
+    this.pickQueue = p.catch(() => {});
+    return p;
+  }
+
+  private async pickNow(x: number, y: number, radiusPx: number): Promise<number> {
+    if (!this.targets || this.pickBusy || this.disposed) return PICK_NONE;
     const t = this.targets;
     const scale = this.dpr * this.renderScale;
     const cx = Math.floor(x * scale), cy = Math.floor(y * scale);
