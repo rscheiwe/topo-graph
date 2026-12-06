@@ -3,7 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "scripts": { "build": "tsc -p . --noEmit", "typecheck": "tsc --noEmit -p .", "bench": "node --experimental-strip-types src/run.ts" },
-  "dependencies": { "@topo-graph/core": "workspace:*" },
-  "devDependencies": { "playwright": "^1.48.0" }
+  "scripts": {
+    "build": "echo bench: nothing to build",
+    "typecheck": "node --check src/run.mjs",
+    "bench": "node src/run.mjs"
+  },
+  "dependencies": {
+    "@topo-graph/core": "workspace:*"
+  },
+  "devDependencies": {
+    "playwright": "^1.48.0"
+  }
 }

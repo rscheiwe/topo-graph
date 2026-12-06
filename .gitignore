@@ -9,3 +9,4 @@ coverage/
 bench-results/
 test-results/
 playwright-report/
+bench-results/

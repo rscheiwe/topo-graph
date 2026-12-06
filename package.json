@@ -10,7 +10,8 @@
     "dev": "pnpm --filter @topo-graph/example-vite dev",
     "lint": "eslint packages --ext .ts,.tsx",
     "size": "node scripts/size.mjs",
-    "e2e": "node e2e/interaction.mjs"
+    "e2e": "node e2e/interaction.mjs",
+    "bench": "node packages/bench/src/run.mjs"
   },
   "devDependencies": {
     "@changesets/cli": "^2.27.0",
