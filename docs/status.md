@@ -32,15 +32,15 @@ Legend: ✅ done and verified · 🟡 partial or deviates · ❌ not started
 | T30 undo/redo wiring | ✅ | Keyboard, API, `useHistory` |
 | T31 HTML overlay | ✅ | Bounded portal layer with per-frame transforms and size-based handoff. 🟡 no occlusion-by-depth fade |
 | T32 layered plugin | ✅ | elkjs in a worker, 10k cap, animated, undoable |
-| T33 long-session test | ❌ | Unblocked by the store rewrite; not written yet |
+| T33 long-session test | 🟡 | `pnpm bench -- --long <secs>`. A 120 s run at 100k (215k edit operations while orbiting) had 2.8% p95 drift (≤ 10% ✅). Heap after forced compaction went up (65 → 96 MB) instead of down, likely because attribute columns are rebuilt as JS arrays. Not fixed. The full 30-minute run hasn't been done |
 | T34 `<GraphCanvas>` + hooks | ✅ | StrictMode-safe (serialized init per canvas), prop sync by identity. Next.js example not written yet |
 | T35 controlled mode | ✅ | React Flow-shaped props and helpers, verified in `react.html?controlled` |
 | T36 r3f | 🟡 | `<GraphLayer>` with GLSL ShaderMaterial impostors + LineSegments (WebGLRenderer). No TSL / WebGPURenderer materials |
-| T37 packaging | 🟡 | Exports map per feature, `sideEffects: false`, size budget check (55.5 KB gz). Worker entry points and the `inlineWorker` build are unused until T08 |
+| T37 packaging | ✅ | Exports map per feature, `sideEffects: false`, size budget check (55.5 KB gz). Next.js (app router) and webpack 5 smoke builds via `pnpm smoke` (codex). Worker entry points and the `inlineWorker` build are unused until T08 |
 | T38 docs | ✅ | README + docs/ |
 | T39 splatting | ✅ / ❌ | Edge density splatting done; cluster aggregation LOD not started |
 | T40 | ❌ | KDEEB bundling, WASM module, streaming |
-| T41 | 🟡 | `<graph-canvas>` web component over `mount()`; no Vue/Svelte wrappers |
+| T41 | ✅ | `<graph-canvas>` web component, `@topo-graph/vue`, `@topo-graph/svelte` (codex), all thin wrappers over `mount()` |
 | F2 Arrow, F16 SVG/PNG export | ✅ | `graphStoreFromArrow`, `exportSVG` (≤ 10k), `screenshot({ scale })` |
 
 ## Acceptance metrics (Apple M3 ≈ Tier B, Chrome)

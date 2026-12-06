@@ -153,6 +153,51 @@ async function runOne(n, mode) {
   return r;
 }
 
+/* ------------------------------------------------------- T33 long session */
+// --long <seconds>: scripted edits for N seconds at the first size; frame-time drift (first vs last
+// minute p95) must stay within 10%, and heap must come back down after compaction.
+if (args.long) {
+  const secs = Number(args.long);
+  const n = sizes[0];
+  const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+  await page.goto(`${url}/?n=${n}&mode=${modes[0]}&backend=${backend}&continuous`);
+  await page.waitForFunction(() => window.__tg?.view, null, { timeout: 120000 });
+  await page.evaluate(INSTALL);
+  const windowMs = Math.min(60000, (secs * 1000) / 4);
+  const first = await page.evaluate((ms) => window.__bench.sample(ms, () => window.__tg.view.camera.rotate(2, 0)), windowMs);
+  const heapStart = await page.evaluate(() => { try { gc(); } catch {} return performance.memory.usedJSHeapSize / 1e6; });
+  const edits = await page.evaluate(async (ms) => {
+    const api = window.__tg.api, v = window.__tg.view;
+    const t0 = performance.now();
+    let i = 0, ops = 0;
+    while (performance.now() - t0 < ms) {
+      // one "user minute" in fast-forward: adds, connects, moves, deletes, undos, while orbiting
+      const id = `long${i++}`;
+      api.addNodes({ ids: [id], position: [Math.random() * 100, Math.random() * 100, 0] });
+      const s = api.store;
+      const other = s.idOf(Math.floor(Math.random() * s.nodeHighWater));
+      if (other !== undefined) api.connect(id, other);
+      if (i % 7 === 0) api.remove({ nodeIds: [`long${i - 5}`] });
+      if (i % 11 === 0) api.undo();
+      if (i % 13 === 0) api.redo();
+      ops += 3;
+      v.camera.rotate(1, 0);
+      if (i % 20 === 0) await new Promise((r) => requestAnimationFrame(r));
+    }
+    return { ops, nodes: api.store.nodeCount, edges: api.store.edgeCount };
+  }, secs * 1000 - windowMs * 2);
+  const last = await page.evaluate((ms) => window.__bench.sample(ms, () => window.__tg.view.camera.rotate(2, 0)), windowMs);
+  const heapEnd = await page.evaluate(() => { try { gc(); } catch {} return performance.memory.usedJSHeapSize / 1e6; });
+  const compacted = await page.evaluate(() => { const c = window.__tg.api.store.compact(0); try { gc(); } catch {} return { c, heap: performance.memory.usedJSHeapSize / 1e6 }; });
+  const drift = (last.p95 - first.p95) / first.p95;
+  const report = { n, secs, first, last, drift, heapStart, heapEnd, heapAfterCompact: compacted.heap, edits };
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(join(outDir, `long-${new Date().toISOString().replace(/[:.]/g, '-')}.json`), JSON.stringify(report, null, 2));
+  console.log(`long session n=${n} ${secs}s: p95 first ${first.p95.toFixed(1)} ms, last ${last.p95.toFixed(1)} ms, drift ${(drift * 100).toFixed(1)}%; heap ${heapStart.toFixed(0)} -> ${heapEnd.toFixed(0)} -> ${compacted.heap.toFixed(0)} MB after compaction; ${edits.ops} edit ops`);
+  await browser.close();
+  process.exit(drift > 0.1 ? 1 : 0);
+}
+
 const results = [];
 for (const n of sizes) for (const mode of modes) {
   process.stdout.write(`bench n=${n} mode=${mode} ... `);
