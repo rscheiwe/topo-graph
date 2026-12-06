@@ -1,0 +1,15 @@
+{
+  "name": "@topo-graph/layout-elk",
+  "version": "0.1.0",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "files": ["dist"],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
+  "scripts": { "build": "tsup src/index.ts --format esm --dts --clean --sourcemap --external elkjs", "typecheck": "tsc --noEmit -p ." },
+  "dependencies": { "@topo-graph/core": "workspace:*" },
+  "peerDependencies": { "elkjs": ">=0.9" },
+  "devDependencies": { "elkjs": "^0.9.3" }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "topo-graph-monorepo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.15.4",
+  "scripts": {
+    "build": "pnpm -r --filter './packages/**' build",
+    "test": "vitest run",
+    "typecheck": "pnpm -r --filter './packages/**' typecheck",
+    "dev": "pnpm --filter @topo-graph/example-vite dev",
+    "lint": "eslint packages --ext .ts,.tsx"
+  },
+  "devDependencies": {
+    "@changesets/cli": "^2.27.0",
+    "@types/node": "^20.11.0",
+    "@webgpu/types": "^0.1.40",
+    "eslint": "^9.0.0",
+    "typescript": "^5.6.0",
+    "typescript-eslint": "^8.0.0",
+    "tsup": "^8.3.0",
+    "vitest": "^2.1.0"
+  }
+}

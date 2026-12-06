@@ -1,0 +1,11 @@
+# Agent Message Queue
+.agent-mail/
+.amqrc
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.DS_Store
+bench-results/
+test-results/
+playwright-report/

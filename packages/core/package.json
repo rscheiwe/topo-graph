@@ -1,0 +1,24 @@
+{
+  "name": "@topo-graph/core",
+  "version": "0.1.0",
+  "description": "Million-scale 2D/3D graph rendering and editing on WebGPU with WebGL2 fallback",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "files": ["dist"],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./store": { "types": "./dist/store/index.d.ts", "import": "./dist/store/index.js" },
+    "./webgpu": { "types": "./dist/gpu/webgpu/index.d.ts", "import": "./dist/gpu/webgpu/index.js" },
+    "./webgl2": { "types": "./dist/gpu/webgl2/index.d.ts", "import": "./dist/gpu/webgl2/index.js" },
+    "./layout": { "types": "./dist/layout/index.d.ts", "import": "./dist/layout/index.js" },
+    "./labels": { "types": "./dist/labels/index.d.ts", "import": "./dist/labels/index.js" },
+    "./edit": { "types": "./dist/edit/index.d.ts", "import": "./dist/edit/index.js" }
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit -p ."
+  }
+}
