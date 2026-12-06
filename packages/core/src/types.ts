@@ -187,7 +187,7 @@ export type Command =
 
 /** Change event op, user-ID based (what useGraphChanges receives). */
 export type ChangeOp =
-  | { type: 'addNodes'; ids: NodeId[] }
+  | { type: 'addNodes'; ids: NodeId[]; /** ids added without an explicit position (layout places them near neighbours) */ unplaced?: NodeId[] }
   | { type: 'addEdges'; ids: EdgeId[] }
   | { type: 'remove'; nodeIds: NodeId[]; edgeIds: EdgeId[] }
   | { type: 'setAttrs'; target: 'node' | 'edge'; column: string; ids: (NodeId | EdgeId)[] }

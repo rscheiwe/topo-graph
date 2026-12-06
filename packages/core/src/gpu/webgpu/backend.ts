@@ -175,8 +175,8 @@ export class WebGPUBackend implements RenderBackend {
     this.pickBuf = d.createBuffer({ label: 'pick', size: 256 * 9, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     if (d.features.has('timestamp-query')) {
       this.timestamp = {
-        set: d.createQuerySet({ type: 'timestamp', count: 10 }),
-        resolve: d.createBuffer({ size: 80, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }),
+        set: d.createQuerySet({ type: 'timestamp', count: 12 }),
+        resolve: d.createBuffer({ size: 96, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }),
         read: [],
       };
     }
@@ -472,7 +472,7 @@ export class WebGPUBackend implements RenderBackend {
     const lin = (c: [number, number, number]) => c.map(srgbToLinear) as [number, number, number];
     v4(t.w, t.h, 1 / t.w, 1 / t.h);
     v4(s.sizeScale, m.ortho ? 1 : 0, f.timeSec, s.minPx * this.dpr * this.renderScale);
-    v4(s.edgeWidthScale * this.dpr * this.renderScale, s.edgeOpacity, s.dimAlpha, s.edgeCurve);
+    v4(s.edgeWidthScale * this.dpr * this.renderScale, s.edgeOpacity, srgbToLinear(s.dimAlpha), s.edgeCurve);
     const shading = s.mode === '2d' && s.shading === 'studio' ? 1 : s.shading === 'flat' ? 1 : 0;
     u4(this.nodeHW, this.edgeHW, shading, (s.highlightActive ? 1 : 0) | (s.arrows ? 2 : 0) | (s.edgeGradient ? 4 : 0));
     // studio lights in view space
@@ -516,6 +516,13 @@ export class WebGPUBackend implements RenderBackend {
     }
   }
 
+  /** Timestamp writes for the layout compute pass (index 5). */
+  layoutTimestampWrites() {
+    this.layoutRan = true;
+    return this.tw(5);
+  }
+  private layoutRan = false;
+
   private tw(i: number) {
     const ts = this.timestamp;
     return ts ? { timestampWrites: { querySet: ts.set, beginningOfPassWriteIndex: i * 2, endOfPassWriteIndex: i * 2 + 1 } } : {};
@@ -542,7 +549,9 @@ export class WebGPUBackend implements RenderBackend {
     const enc = d.createCommandEncoder({ label: 'frame' });
 
     // layout compute (GPU layout plugs in here)
+    this.layoutRan = false;
     this.computeHook?.(enc);
+    const layoutRan = this.layoutRan;
 
     // 3. cull + LOD
     {
@@ -640,11 +649,11 @@ export class WebGPUBackend implements RenderBackend {
     // stats readback (visible counts + GPU time), non-blocking, at most one in flight
     let statBuf: GPUBuffer | null = null;
     if (this.argsReadback.length === 0) {
-      statBuf = d.createBuffer({ size: 64 + 80, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      statBuf = d.createBuffer({ size: 64 + 96, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
       enc.copyBufferToBuffer(this.args, 0, statBuf, 0, 64);
       if (this.timestamp) {
-        enc.resolveQuerySet(this.timestamp.set, 0, 10, this.timestamp.resolve, 0);
-        enc.copyBufferToBuffer(this.timestamp.resolve, 0, statBuf, 64, 80);
+        enc.resolveQuerySet(this.timestamp.set, 0, 12, this.timestamp.resolve, 0);
+        enc.copyBufferToBuffer(this.timestamp.resolve, 0, statBuf, 64, 96);
       }
       this.argsReadback.push(statBuf);
     }
@@ -657,11 +666,12 @@ export class WebGPUBackend implements RenderBackend {
           this.stats.visibleNodes = a[1] + a[5];
           this.stats.visibleEdges = a[9];
           if (this.timestamp) {
-            const ts = new BigUint64Array(sb.getMappedRange(64, 80));
-            const names = ['cull', 'nodes', 'edges', 'ssao', 'composite'];
+            const ts = new BigUint64Array(sb.getMappedRange(64, 96));
+            const names = ['cull', 'nodes', 'edges', 'ssao', 'composite', 'layout'];
             let total = 0;
-            for (let i = 0; i < 5; i++) {
+            for (let i = 0; i < 6; i++) {
               const ns = ts[i * 2 + 1] > ts[i * 2] ? Number(ts[i * 2 + 1] - ts[i * 2]) : 0;
+              if (i === 5 && !layoutRan) continue; // stale query: layout didn't run this frame
               this.stats.passMs[names[i]] = ns / 1e6;
               total += ns;
             }

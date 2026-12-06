@@ -280,7 +280,7 @@ export class WebGL2Backend implements RenderBackend {
     gl.uniformMatrix4fv(L('uViewProj'), false, vp);
     gl.uniform4f(L('uViewport'), rt.w, rt.h, 1 / rt.w, 1 / rt.h);
     gl.uniform4f(L('uP0'), s.sizeScale, m.ortho ? 1 : 0, f.timeSec, s.minPx * this.dpr);
-    gl.uniform4f(L('uP1'), s.edgeWidthScale * this.dpr, s.edgeOpacity, s.dimAlpha, s.edgeCurve);
+    gl.uniform4f(L('uP1'), s.edgeWidthScale * this.dpr, s.edgeOpacity, srgbToLinear(s.dimAlpha), s.edgeCurve);
     const shading = s.mode === '2d' || s.shading === 'flat' ? 1 : 0;
     gl.uniform4ui(L('uCounts'), this.nodeHW, this.edgeHW, shading, (s.highlightActive ? 1 : 0) | (s.arrows ? 2 : 0));
     const acc = s.accent.map(srgbToLinear), bg = s.background.map(srgbToLinear);

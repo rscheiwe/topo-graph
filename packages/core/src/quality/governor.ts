@@ -21,8 +21,9 @@ export class QualityGovernor {
     // use the larger of measured GPU/CPU work and wall-clock frame interval (vsync-capped)
     const m = Math.max(frameMs, Math.min(dtMs, 100));
     this.ema = this.samples++ === 0 ? m : this.ema * 0.9 + m * 0.1;
-    // layout budget shrinks when we're over target
-    this.layoutBudgetMs = Math.max(1, Math.min(6, 6 - Math.max(0, this.ema - this.targetMs) * 0.5));
+    // layout keeps a fixed GPU budget (spec: <= 6 ms/frame); when rendering alone already misses the
+    // target, starving layout only makes the hairball (and therefore rendering) last longer.
+    this.layoutBudgetMs = 6;
     if (!this.enabled) return;
     const err = this.ema - this.targetMs;
     this.integral = Math.max(-200, Math.min(200, this.integral * 0.98 + err));

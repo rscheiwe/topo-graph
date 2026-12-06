@@ -142,7 +142,8 @@ export class LabelLayer {
       p.x = pr[0] - p.w / 2;
       p.y = pr[1] - rpx - p.h / 2 - 4;
       const important = (F[slot] & IMPORTANT) !== 0;
-      ctx.globalAlpha = p.alpha;
+      const dimmed = this.view.settings.highlightActive && !(F[slot] & (IMPORTANT | NodeFlag.HIGHLIGHT));
+      ctx.globalAlpha = p.alpha * (dimmed ? 0.25 : 1);
       ctx.font = important ? this.opts.font.replace(/^\d+ /, '600 ') : this.opts.font;
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(10,12,16,0.85)';

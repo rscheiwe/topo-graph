@@ -192,12 +192,77 @@ export class GraphView {
     this.dirtyFrame = true;
   }
 
-  setMode(mode: RenderMode) {
-    this.camera.controller = mode === '2d' ? 'panzoom' : this.camera.controller === 'panzoom' ? 'orbit' : this.camera.controller;
-    this.camera.setMode(mode);
-    this.settings = { ...this.settings, mode };
-    this.layout?.setParams({ dims: mode === '2d' ? 2 : 3 });
+  /**
+   * Animated 2D <-> 3D switch (T25). The 3D camera at yaw=0, pitch=0 looks down -Z exactly like the
+   * 2D ortho camera, so we tween to that pose, then swap projections (or the reverse).
+   */
+  setMode(mode: RenderMode, duration = 650) {
+    if (mode === this.camera.mode) return;
+    const finish = () => {
+      this.camera.controller = mode === '2d' ? 'panzoom' : this.camera.controller === 'panzoom' ? 'orbit' : this.camera.controller;
+      this.settings = { ...this.settings, mode };
+      this.layout?.setParams({ dims: mode === '2d' ? 2 : 3 });
+      this.dirtyFrame = true;
+    };
+    if (duration <= 0) {
+      this.camera.setMode(mode);
+      finish();
+      return;
+    }
+    if (mode === '2d') {
+      this.camera.animateTo({ yaw: 0, pitch: 0 }, duration);
+      this.modeSwitch = { at: performance.now() + duration, fn: () => { this.camera.setMode('2d'); finish(); } };
+    } else {
+      this.camera.setMode('3d');
+      this.camera.state.yaw = 0;
+      this.camera.state.pitch = 0;
+      finish();
+      this.camera.animateTo({ yaw: 0.6, pitch: 0.35 }, duration);
+    }
     this.dirtyFrame = true;
+  }
+  private modeSwitch: { at: number; fn: () => void } | null = null;
+  private posAnim: { from: Float32Array; to: Float32Array; t0: number; dur: number; n: number } | null = null;
+
+  /**
+   * Animate node positions to `target` (stride 4, slot order, length >= 4*nodeHighWater) with easing.
+   * Used for relayout results (layered plugin, precomputed swaps). Visual + store update; the final
+   * positions are written without an undo step unless `undoable`.
+   */
+  animatePositions(target: Float32Array, duration = 600, undoable = false) {
+    const n = this.store.nodeHighWater;
+    const from = this.store.nodes.position.slice(0, n * 4);
+    if (undoable) {
+      const ids: NodeId[] = [];
+      const pos = new Float32Array(n * 3);
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        if (this.store.nodes.flags[i] & NodeFlag.DEAD) continue;
+        ids.push(this.store.idOf(i)!);
+        pos[k * 3] = target[i * 4];
+        pos[k * 3 + 1] = target[i * 4 + 1];
+        pos[k * 3 + 2] = target[i * 4 + 2];
+        k++;
+      }
+      this.store.apply({ type: 'move', ids, positions: pos.subarray(0, k * 3) });
+      // restore start positions visually; the animation walks to the committed target
+      this.store.nodes.position.set(from);
+    }
+    this.posAnim = { from, to: target.slice(0, n * 4), t0: performance.now(), dur: duration, n };
+    this.dirtyFrame = true;
+  }
+
+  private stepPosAnim(t: number) {
+    const a = this.posAnim;
+    if (!a) return false;
+    const k = Math.min(1, (t - a.t0) / a.dur);
+    const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+    const P = this.store.nodes.position;
+    const len = Math.min(a.n * 4, P.length);
+    for (let i = 0; i < len; i++) P[i] = a.from[i] + (a.to[i] - a.from[i]) * e;
+    this.store.markDirty('node', 'position', 0, a.n);
+    if (k >= 1) this.posAnim = null;
+    return true;
   }
 
   /* ---------------------------------------------------------------- loop */
@@ -228,6 +293,12 @@ export class GraphView {
     const dt = t0 - this.lastT;
     this.lastT = t0;
     const camMoving = this.camera.update(t0);
+    if (this.modeSwitch && t0 >= this.modeSwitch.at) {
+      const f = this.modeSwitch.fn;
+      this.modeSwitch = null;
+      f();
+    }
+    const posAnimating = this.stepPosAnim(t0);
 
     // layout (time-sliced)
     let layoutHot = false;
@@ -248,7 +319,7 @@ export class GraphView {
     if (changed) this.backend.sync(this.store, dirty, this.birth);
     if (changed && dirty.nodes.position) this.updateSceneBox(false);
 
-    const animating = this.newSlots.length > 0;
+    const animating = this.newSlots.length > 0 || posAnimating || !!this.modeSwitch;
     if (!(this.opts.continuous || this.dirtyFrame || camMoving || changed || layoutHot || animating || this.edit.active || this.labels?.animating)) {
       this.events.emit('frame', { dt, frameMs: 0 });
       return;
