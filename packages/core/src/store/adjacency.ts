@@ -91,7 +91,8 @@ export class DeltaAdjacency implements Adjacency {
 
   private ensure() {
     const over = this.deltaAdds + this.deltaRemoves > Math.max(64, this.s.edgeCount * this.rebuildFraction);
-    if (this.baseValid && !over && this.base.offsets.length - 1 >= this.s.nodeHighWater) return;
+    // nodes beyond the base CSR are served from the delta log alone
+    if (this.baseValid && !over) return;
     this.build();
   }
 

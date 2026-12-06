@@ -1,69 +1,1065 @@
-import { EdgeFlag, NodeFlag, type Adjacency, type ChangeBatch, type ChangeOp, type Command, type CSR, type DirtyRange, type DirtySet, type EdgeId, type GraphStore, type GraphStoreInit, type History, type IdList, type NodeColumnName, type EdgeColumnName } from '../types';
+import {
+  EdgeFlag,
+  NodeFlag,
+  type ChangeBatch,
+  type ChangeOp,
+  type Command,
+  type DirtyRange,
+  type DirtySet,
+  type EdgeColumnName,
+  type EdgeColumns,
+  type EdgeId,
+  type GraphStore,
+  type GraphStoreInit,
+  type History,
+  type IdList,
+  type NodeColumnName,
+  type NodeColumns,
+  type NodeId,
+} from '../types';
 import { DeltaAdjacency } from './adjacency';
+import { IdIndex } from './ids';
 
-const ids = (v: IdList | readonly EdgeId[]): (string | number)[] => Array.from(v) as (string | number)[];
+/*
+ * Dynamic graph store (spec "Tech spec: dynamic data store and memory", T03-T05).
+ *
+ * - Struct-of-arrays columns indexed by uint32 slots; capacity doubles; dead slots go to free lists.
+ * - User ids <-> slots via IdIndex (identity fast path: 0..n-1 numeric ids and auto edge ids are free).
+ * - Every mutation is a command; history stores row images (before/after) of only the touched slots,
+ *   so apply / undo / redo cost O(touched), with step and byte caps.
+ * - Adjacency is a base CSR + delta log (DeltaAdjacency).
+ */
 
-class Adj implements Adjacency {
-  version = 0; private dirty = true; private value: CSR = { offsets: new Uint32Array(1), neighbors: new Uint32Array(), edges: new Uint32Array() };
-  constructor(private readonly s: Store) {}
-  changed(): void { this.version++; this.dirty = true; }
-  private get(): CSR {
-    if (!this.dirty) return this.value;
-    const n = this.s.nodeHighWater, count = new Uint32Array(n);
-    for (let e = 0; e < this.s.edgeHighWater; e++) { if (this.s.edges.flags[e] & EdgeFlag.DEAD) continue; const a = this.s.edges.src[e], b = this.s.edges.dst[e]; if (a < n && b < n && !(this.s.nodes.flags[a] & NodeFlag.DEAD) && !(this.s.nodes.flags[b] & NodeFlag.DEAD)) { count[a]++; count[b]++; } }
-    const offsets = new Uint32Array(n + 1); for (let i = 0; i < n; i++) offsets[i + 1] = offsets[i] + count[i];
-    const neighbors = new Uint32Array(offsets[n]), edgeSlots = new Uint32Array(offsets[n]), cursor = offsets.slice();
-    for (let e = 0; e < this.s.edgeHighWater; e++) { if (this.s.edges.flags[e] & EdgeFlag.DEAD) continue; const a = this.s.edges.src[e], b = this.s.edges.dst[e]; if (a >= n || b >= n || (this.s.nodes.flags[a] & NodeFlag.DEAD) || (this.s.nodes.flags[b] & NodeFlag.DEAD)) continue; let p = cursor[a]++; neighbors[p] = b; edgeSlots[p] = e; p = cursor[b]++; neighbors[p] = a; edgeSlots[p] = e; }
-    this.value = { offsets, neighbors, edges: edgeSlots }; this.dirty = false; return this.value;
-  }
-  degree(slot: number): number { const c = this.get(); return slot >= 0 && slot < c.offsets.length - 1 ? c.offsets[slot + 1] - c.offsets[slot] : 0; }
-  forEachNeighbor(slot: number, fn: (neighborSlot: number, edgeSlot: number) => void): void { const c = this.get(); if (slot < 0 || slot >= c.offsets.length - 1) return; for (let i = c.offsets[slot]; i < c.offsets[slot + 1]; i++) fn(c.neighbors[i], c.edges[i]); }
-  kHop(seeds: ArrayLike<number>, k: number): Uint32Array { const seen = new Uint8Array(this.s.nodeHighWater), depth = new Int32Array(this.s.nodeHighWater), q: number[] = []; depth.fill(-1); for (let i = 0; i < seeds.length; i++) { const x = seeds[i]; if (x < seen.length && !(this.s.nodes.flags[x] & NodeFlag.DEAD) && !seen[x]) { seen[x] = 1; depth[x] = 0; q.push(x); } } let h = 0; while (h < q.length) { const x = q[h++]; if (depth[x] >= k) continue; this.forEachNeighbor(x, y => { if (!seen[y]) { seen[y] = 1; depth[y] = depth[x] + 1; q.push(y); } }); } return Uint32Array.from(q); }
-  baseCSR(): CSR { return this.get(); } csr(): CSR { return this.get(); } deltaSize(): number { return 0; }
+/** Flag bits restored by undo/redo; interaction bits (selected, hovered, new, ...) are left as they are. */
+const NODE_PERSIST = NodeFlag.DEAD | NodeFlag.PINNED | NodeFlag.HIDDEN;
+const EDGE_PERSIST = EdgeFlag.DEAD | EdgeFlag.DIRECTED | EdgeFlag.HIDDEN;
+const NO_SLOT = -1;
+
+type Ids = readonly (NodeId | EdgeId)[] | Uint32Array | Int32Array | Float64Array;
+const len = (a: Ids | undefined) => (a ? a.length : 0);
+
+/* --------------------------------------------------------------- row images */
+
+interface NodeRows {
+  kind: 'n';
+  slots: Uint32Array;
+  ids: (NodeId | undefined)[];
+  position: Float32Array; // 4 per row
+  color: Uint32Array;
+  size: Float32Array;
+  flags: Uint32Array;
+  mass: Float32Array;
+  attrs: Map<string, unknown[]>;
 }
 
-type NodeState = { id: string | number; p: number[]; color: number; size: number; flags: number; mass: number };
-type EdgeState = { id: string | number; src: number; dst: number; color: number; width: number; curvature: number; flags: number };
-type Snapshot = { nodes: NodeState[]; edges: EdgeState[]; na: Map<string, unknown[]>; ea: Map<string, unknown[]> };
-
-class Hist implements History {
-  private u: { before: Snapshot; after: Snapshot }[] = []; private r: { before: Snapshot; after: Snapshot }[] = []; private ls = new Set<() => void>(); private depth = 0; private before?: Snapshot;
-  constructor(private readonly s: Store, private readonly max: number) {}
-  get canUndo(): boolean { return this.u.length > 0; } get canRedo(): boolean { return this.r.length > 0; }
-  record(before: Snapshot): void { if (this.depth) { this.before ??= before; return; } this.u.push({ before, after: this.s.snapshot() }); if (this.u.length > this.max) this.u.shift(); this.r = []; this.notify(); }
-  undo(): boolean { const x = this.u.pop(); if (!x) return false; this.s.restore(x.before, 'undo'); this.r.push(x); this.notify(); return true; }
-  redo(): boolean { const x = this.r.pop(); if (!x) return false; this.s.restore(x.after, 'redo'); this.u.push(x); this.notify(); return true; }
-  clear(): void { this.u = []; this.r = []; this.notify(); }
-  transaction<T>(fn: () => T): T { const outer = this.depth++ === 0; if (outer) this.before = undefined; try { return fn(); } finally { if (--this.depth === 0 && this.before) { this.u.push({ before: this.before, after: this.s.snapshot() }); this.r = []; this.before = undefined; this.notify(); } } }
-  subscribe(fn: () => void): () => void { this.ls.add(fn); return () => this.ls.delete(fn); } private notify(): void { for (const fn of this.ls) fn(); }
+interface EdgeRows {
+  kind: 'e';
+  slots: Uint32Array;
+  ids: (EdgeId | undefined)[];
+  src: Uint32Array;
+  dst: Uint32Array;
+  color: Uint32Array;
+  width: Float32Array;
+  curvature: Float32Array;
+  flags: Uint32Array;
+  attrs: Map<string, unknown[]>;
 }
+
+type Rows = NodeRows | EdgeRows;
+
+const rowBytes = (r: Rows) => r.slots.length * (r.kind === 'n' ? 56 : 40) + 64;
+
+interface Step {
+  /** pairs in application order */
+  before: Rows[];
+  after: Rows[];
+  bytes: number;
+}
+
+/* -------------------------------------------------------------------- store */
 
 class Store implements GraphStore {
-  readonly dims: 2 | 3; readonly adjacency: DeltaAdjacency; readonly history: Hist; nodes: GraphStore['nodes']; edges: GraphStore['edges'];
-  nodeCapacity: number; edgeCapacity: number; nodeHighWater = 0; edgeHighWater = 0; nodeCount = 0; edgeCount = 0; version = 0;
-  private ni: (string | number)[] = []; private ei: (string | number)[] = []; private freeNodes: number[] = []; private freeEdges: number[] = []; private nm = new Map<string | number, number>(); private em = new Map<string | number, number>(); private na = new Map<string, unknown[]>(); private ea = new Map<string, unknown[]>(); private ls = new Set<(b: ChangeBatch) => void>();
-  private dirty: DirtySet = this.empty(); private initializing = false; private preserveBulkEdgeOrder = false; private defaults: { nodeColor: number; nodeSize: number; edgeColor: number; edgeWidth: number };
-  constructor(init: GraphStoreInit) { this.dims = init.dims ?? 2; this.defaults = { nodeColor: 0xffffcc66, nodeSize: 1, edgeColor: 0xffaa8866, edgeWidth: 1, ...init.defaults }; this.nodeCapacity = Math.max(1, init.capacity?.nodes ?? init.nodes?.ids.length ?? 16); this.edgeCapacity = Math.max(1, init.capacity?.edges ?? init.edges?.source.length ?? 16); this.nodes = this.mkN(this.nodeCapacity); this.edges = this.mkE(this.edgeCapacity); this.adjacency = new DeltaAdjacency(this); this.history = new Hist(this, init.history?.maxSteps ?? 100); this.initializing = true; this.preserveBulkEdgeOrder = init.edges?.preserveOrder ?? false; if (init.nodes) this.apply({ type: 'addNodes', ids: init.nodes.ids, position: init.nodes.position, color: init.nodes.color instanceof Uint8Array ? new Uint32Array(init.nodes.color.buffer, init.nodes.color.byteOffset, init.nodes.color.byteLength / 4) : init.nodes.color, size: init.nodes.size, attrs: init.nodes.attrs }); if (init.edges) this.apply({ type: 'addEdges', source: init.edges.bySlot ? Uint32Array.from(init.edges.source as ArrayLike<number>) : init.edges.source, target: init.edges.bySlot ? Uint32Array.from(init.edges.target as ArrayLike<number>) : init.edges.target, ids: init.edges.ids, color: init.edges.color instanceof Uint8Array ? new Uint32Array(init.edges.color.buffer, init.edges.color.byteOffset, init.edges.color.byteLength / 4) : init.edges.color, width: init.edges.width, curvature: init.edges.curvature, directed: init.edges.directed }); this.initializing = false; this.history.clear(); }
-  private mkN(n: number): GraphStore['nodes'] { return { position: new Float32Array(n * 4), color: new Uint32Array(n), size: new Float32Array(n), flags: new Uint32Array(n), mass: new Float32Array(n) }; }
-  private mkE(n: number): GraphStore['edges'] { return { src: new Uint32Array(n), dst: new Uint32Array(n), color: new Uint32Array(n), width: new Float32Array(n), curvature: new Float32Array(n), flags: new Uint32Array(n) }; }
-  private empty(): DirtySet { return { nodes: {}, edges: {}, nodesGrown: false, edgesGrown: false, topologyChanged: false }; }
-  private growN(n: number): void { if (n <= this.nodeCapacity) return; const x = this.mkN(Math.max(n, this.nodeCapacity * 2)); x.position.set(this.nodes.position); x.color.set(this.nodes.color); x.size.set(this.nodes.size); x.flags.set(this.nodes.flags); x.mass.set(this.nodes.mass); this.nodes = x; this.nodeCapacity = x.color.length; this.dirty.nodesGrown = true; }
-  private growE(n: number): void { if (n <= this.edgeCapacity) return; const x = this.mkE(Math.max(n, this.edgeCapacity * 2)); x.src.set(this.edges.src); x.dst.set(this.edges.dst); x.color.set(this.edges.color); x.width.set(this.edges.width); x.curvature.set(this.edges.curvature); x.flags.set(this.edges.flags); this.edges = x; this.edgeCapacity = x.src.length; this.dirty.edgesGrown = true; }
-  slotOf(id: string | number): number { return this.nm.get(id) ?? -1; } idOf(slot: number): string | number | undefined { return this.ni[slot]; } edgeSlotOf(id: EdgeId): number { return this.em.get(id) ?? -1; } edgeIdOf(slot: number): EdgeId | undefined { return this.ei[slot]; } attr(t: 'node' | 'edge', n: string): ArrayLike<unknown> | undefined { return (t === 'node' ? this.na : this.ea).get(n); }
-  apply(cmds: Command | Command[]): void { const before = this.snapshot(), ops: ChangeOp[] = []; for (const c of Array.isArray(cmds) ? cmds : [cmds]) ops.push(this.exec(c)); if (!ops.length) return; this.version++; const b: ChangeBatch = { ops, source: 'apply', version: this.version }; for (const fn of this.ls) fn(b); this.history.record(before); }
-  private exec(c: Command): ChangeOp { if (c.type === 'addNodes') return this.addN(c); if (c.type === 'addEdges') return this.addE(c); if (c.type === 'remove') return this.rem(c); if (c.type === 'setAttrs') return this.setA(c); if (c.type === 'move') { const a = ids(c.ids); a.forEach((id, i) => { const s = this.slotOf(id); if (s >= 0) { this.nodes.position.set(c.positions.subarray(i * 3, i * 3 + 3), s * 4); this.markDirty('node', 'position', s, s + 1); } }); return { type: 'move', ids: a }; } const a = ids(c.ids); for (const id of a) { const s = this.slotOf(id); if (s >= 0) this.nodes.flags[s] = c.pinned ? this.nodes.flags[s] | NodeFlag.PINNED : this.nodes.flags[s] & ~NodeFlag.PINNED; } return { type: 'pin', ids: a, pinned: c.pinned }; }
-  private addN(c: Extract<Command, { type: 'addNodes' }>): ChangeOp { const a = ids(c.ids), out: (string | number)[] = [], unplaced: (string | number)[] = []; this.growN(this.nodeHighWater + a.length); a.forEach((id, i) => { if (this.nm.has(id)) return; const s = this.freeNodes.pop() ?? this.nodeHighWater++; this.nodes.flags[s] = this.initializing ? 0 : NodeFlag.NEW; this.nm.set(id, s); this.ni[s] = id; this.nodeCount++; this.nodes.color[s] = c.color?.[i] as number ?? this.defaults.nodeColor; this.nodes.size[s] = c.size?.[i] as number ?? this.defaults.nodeSize; this.nodes.mass[s] = 1; if (c.position) { this.nodes.position[s * 4] = c.position[i * 3] ?? 0; this.nodes.position[s * 4 + 1] = c.position[i * 3 + 1] ?? 0; this.nodes.position[s * 4 + 2] = c.position[i * 3 + 2] ?? 0; } else { unplaced.push(id); } this.markDirty('node', 'position', s, s + 1); for (const [k, v] of Object.entries(c.attrs ?? {})) { const col = this.na.get(k) ?? []; col[s] = v[i]; this.na.set(k, col); } out.push(id); }); return { type: 'addNodes', ids: out, ...(unplaced.length ? { unplaced } : {}) }; }
-  private addE(c: Extract<Command, { type: 'addEdges' }>): ChangeOp { const a = ids(c.source), b = ids(c.target), out: (string | number)[] = [], added: number[] = []; this.growE(this.edgeHighWater + a.length); const order = Array.from({ length: Math.min(a.length, b.length) }, (_, i) => i); if (this.initializing && !this.preserveBulkEdgeOrder) order.sort((i, j) => Number(a[i]) - Number(a[j]) || i - j); for (const i of order) { const s = this.slotOf(a[i]), d = this.slotOf(b[i]); if (s < 0 || d < 0) continue; const id = c.ids?.[i] ?? this.edgeHighWater; if (this.em.has(id)) continue; const e = this.freeEdges.pop() ?? this.edgeHighWater++; this.em.set(id, e); this.ei[e] = id; this.edges.src[e] = s; this.edges.dst[e] = d; this.edges.color[e] = c.color?.[i] as number ?? this.defaults.edgeColor; this.edges.width[e] = c.width?.[i] as number ?? this.defaults.edgeWidth; this.edges.curvature[e] = c.curvature?.[i] ?? 0; this.edges.flags[e] = (c.directed ? EdgeFlag.DIRECTED : 0) | (this.initializing ? 0 : EdgeFlag.NEW); this.edgeCount++; added.push(e); out.push(id); } if (added.length) this.adjacency.edgesAdded(added); this.dirty.topologyChanged = true; return { type: 'addEdges', ids: out }; }
-  private rem(c: Extract<Command, { type: 'remove' }>): ChangeOp { const ns: (string | number)[] = [], es: (string | number)[] = [], removed = new Set<number>(); for (const id of ids(c.nodeIds ?? [])) { const s = this.slotOf(id); if (s >= 0 && !(this.nodes.flags[s] & NodeFlag.DEAD)) { this.nodes.flags[s] |= NodeFlag.DEAD; this.nm.delete(id); this.freeNodes.push(s); this.nodeCount--; removed.add(s); ns.push(id); } } let removedEdges = 0; for (let e = 0; e < this.edgeHighWater; e++) { if (this.edges.flags[e] & EdgeFlag.DEAD) continue; if (removed.has(this.edges.src[e]) || removed.has(this.edges.dst[e])) { this.edges.flags[e] |= EdgeFlag.DEAD; const id = this.ei[e]; this.em.delete(id); this.freeEdges.push(e); this.edgeCount--; es.push(id); removedEdges++; } } for (const id of ids(c.edgeIds ?? [])) { const e = this.edgeSlotOf(id); if (e >= 0 && !(this.edges.flags[e] & EdgeFlag.DEAD)) { this.edges.flags[e] |= EdgeFlag.DEAD; this.em.delete(id); this.freeEdges.push(e); this.edgeCount--; es.push(id); removedEdges++; } } if (removedEdges) this.adjacency.edgesRemoved(removedEdges); if (ns.length) this.adjacency.nodesChanged(); this.dirty.topologyChanged ||= ns.length > 0 || es.length > 0; return { type: 'remove', nodeIds: ns, edgeIds: es }; }
-  private setA(c: Extract<Command, { type: 'setAttrs' }>): ChangeOp { const a = ids(c.ids), map = c.target === 'node' ? this.na : this.ea, col = map.get(c.column) ?? []; map.set(c.column, col); a.forEach((id, i) => { const s = c.target === 'node' ? this.slotOf(id) : this.edgeSlotOf(id); if (s >= 0) col[s] = c.values[i]; }); return { type: 'setAttrs', target: c.target, column: c.column, ids: a }; }
-  markDirty(t: 'node' | 'edge', col: NodeColumnName | EdgeColumnName, s: number, e: number): void { const x = (t === 'node' ? this.dirty.nodes : this.dirty.edges) as Record<string, DirtyRange[] | undefined>, k = col as string, current = x[k]?.[0]; x[k] = [{ start: current ? Math.min(current.start, s) : s, end: current ? Math.max(current.end, e) : e }]; }
-  setNodeFlag(a: ArrayLike<number>, f: number, on: boolean): void { for (let i = 0; i < a.length; i++) { const s = a[i]; this.nodes.flags[s] = on ? this.nodes.flags[s] | f : this.nodes.flags[s] & ~f; this.markDirty('node', 'flags', s, s + 1); } } setEdgeFlag(a: ArrayLike<number>, f: number, on: boolean): void { for (let i = 0; i < a.length; i++) { const s = a[i]; this.edges.flags[s] = on ? this.edges.flags[s] | f : this.edges.flags[s] & ~f; this.markDirty('edge', 'flags', s, s + 1); } } clearNodeFlag(f: number): void { for (let i = 0; i < this.nodeHighWater; i++) this.setNodeFlag([i], f, false); } clearEdgeFlag(f: number): void { for (let i = 0; i < this.edgeHighWater; i++) this.setEdgeFlag([i], f, false); }
-  takeDirty(): DirtySet { const d = this.dirty; this.dirty = this.empty(); for (const x of [d.nodes, d.edges]) for (const k of Object.keys(x)) { const a = (x as Record<string, DirtyRange[]>)[k]; if (a.length > 1) (x as Record<string, DirtyRange[]>)[k] = [{ start: Math.min(...a.map(v => v.start)), end: Math.max(...a.map(v => v.end)) }]; } return d; }
-  onChange(fn: (b: ChangeBatch) => void): () => void { this.ls.add(fn); return () => this.ls.delete(fn); } estimateGpuBytes(): number { return Object.values(this.nodes).reduce((n, x) => n + x.byteLength, 0) + Object.values(this.edges).reduce((n, x) => n + x.byteLength, 0); }
-  compact(threshold = 0.25): boolean { if (!this.nodeHighWater || this.nodeCount / this.nodeHighWater >= 1 - threshold) return false; const live = this.snapshot().nodes.filter(n => !(n.flags & NodeFlag.DEAD)); const old = this.snapshot().edges.filter(e => !(e.flags & EdgeFlag.DEAD)); const map = new Map(live.map((n, i) => [this.slotOf(n.id), i])); const edgeLive = old.filter(e => map.has(e.src) && map.has(e.dst)); this.nodeCapacity = Math.max(1, live.length); this.edgeCapacity = Math.max(1, edgeLive.length); this.nodes = this.mkN(this.nodeCapacity); this.edges = this.mkE(this.edgeCapacity); this.ni = []; this.ei = []; this.freeNodes = []; this.freeEdges = []; this.nm.clear(); this.em.clear(); this.nodeHighWater = this.nodeCount = this.edgeHighWater = this.edgeCount = 0; this.addN({ type: 'addNodes', ids: live.map(n => n.id), position: Float32Array.from(live.flatMap(n => n.p)), color: Uint32Array.from(live.map(n => n.color)), size: Float32Array.from(live.map(n => n.size)) }); for (const e of edgeLive) this.addE({ type: 'addEdges', ids: [e.id], source: [live[map.get(e.src)!].id], target: [live[map.get(e.dst)!].id], color: Uint32Array.of(e.color), width: Float32Array.of(e.width), curvature: Float32Array.of(e.curvature), directed: !!(e.flags & EdgeFlag.DIRECTED) }); this.adjacency.invalidate(); this.dirty.nodesGrown = this.dirty.edgesGrown = true; return true; }
-  snapshot(): Snapshot { return { nodes: Array.from({ length: this.nodeHighWater }, (_, s) => ({ id: this.ni[s], p: [this.nodes.position[s * 4], this.nodes.position[s * 4 + 1], this.nodes.position[s * 4 + 2], this.nodes.position[s * 4 + 3]], color: this.nodes.color[s], size: this.nodes.size[s], flags: this.nodes.flags[s], mass: this.nodes.mass[s] })), edges: Array.from({ length: this.edgeHighWater }, (_, e) => ({ id: this.ei[e], src: this.edges.src[e], dst: this.edges.dst[e], color: this.edges.color[e], width: this.edges.width[e], curvature: this.edges.curvature[e], flags: this.edges.flags[e] })), na: new Map([...this.na].map(([k, v]) => [k, [...v]])), ea: new Map([...this.ea].map(([k, v]) => [k, [...v]])) }; }
-  restore(x: Snapshot, source: 'undo' | 'redo'): void { this.nodeCapacity = Math.max(1, x.nodes.length); this.edgeCapacity = Math.max(1, x.edges.length); this.nodes = this.mkN(this.nodeCapacity); this.edges = this.mkE(this.edgeCapacity); this.ni = []; this.ei = []; this.freeNodes = []; this.freeEdges = []; this.nm.clear(); this.em.clear(); this.na = new Map([...x.na].map(([k, v]) => [k, [...v]])); this.ea = new Map([...x.ea].map(([k, v]) => [k, [...v]])); this.nodeHighWater = this.nodeCount = this.edgeHighWater = this.edgeCount = 0; this.initializing = true; const positions = new Float32Array(x.nodes.length * 3); x.nodes.forEach((n, i) => { positions[i * 3] = n.p[0]; positions[i * 3 + 1] = n.p[1]; positions[i * 3 + 2] = n.p[2]; }); this.addN({ type: 'addNodes', ids: x.nodes.map(n => n.id), position: positions, color: Uint32Array.from(x.nodes.map(n => n.color)), size: Float32Array.from(x.nodes.map(n => n.size)) }); x.nodes.forEach((n, i) => { this.nodes.flags[i] = n.flags; this.nodes.mass[i] = n.mass; this.nodes.position[i * 4 + 3] = n.p[3]; }); for (const e of x.edges) this.addE({ type: 'addEdges', ids: [e.id], source: [x.nodes[e.src].id], target: [x.nodes[e.dst].id], color: Uint32Array.of(e.color), width: Float32Array.of(e.width), curvature: Float32Array.of(e.curvature), directed: !!(e.flags & EdgeFlag.DIRECTED) }); x.edges.forEach((e, i) => { this.edges.flags[i] = e.flags; }); this.initializing = false; this.adjacency.invalidate(); this.version++; this.dirty.nodesGrown = this.dirty.edgesGrown = this.dirty.topologyChanged = true; const b: ChangeBatch = { ops: [], source, version: this.version }; for (const fn of this.ls) fn(b); }
+  readonly dims: 2 | 3;
+  nodes: NodeColumns;
+  edges: EdgeColumns;
+  nodeCapacity: number;
+  edgeCapacity: number;
+  nodeHighWater = 0;
+  edgeHighWater = 0;
+  nodeCount = 0;
+  edgeCount = 0;
+  version = 0;
+  readonly adjacency: DeltaAdjacency;
+  readonly history: Hist;
+
+  private nodeIds: IdIndex;
+  private edgeIds: IdIndex;
+  private freeNodes: number[] = [];
+  private freeEdges: number[] = [];
+  private nextAutoEdgeId = 0;
+  private nodeAttrs = new Map<string, unknown[] | ArrayLike<unknown>>();
+  private edgeAttrs = new Map<string, unknown[] | ArrayLike<unknown>>();
+  private listeners = new Set<(b: ChangeBatch) => void>();
+  private dirty: DirtySet = emptyDirty();
+  private defaults: { nodeColor: number; nodeSize: number; edgeColor: number; edgeWidth: number };
+  /** set while a command batch is recording */
+  private rec: { before: Rows[]; after: (() => Rows)[] } | null = null;
+
+  constructor(init: GraphStoreInit) {
+    this.dims = init.dims ?? 3;
+    this.defaults = { nodeColor: 0xffffcc66, nodeSize: 1, edgeColor: 0xffaa8866, edgeWidth: 1, ...init.defaults };
+    const n0 = len(init.nodes?.ids);
+    const e0 = init.edges?.source.length ?? 0;
+    this.nodeCapacity = Math.max(16, init.capacity?.nodes ?? 0, Math.ceil(n0 * 1.25));
+    this.edgeCapacity = Math.max(16, init.capacity?.edges ?? 0, Math.ceil(e0 * 1.25));
+    this.nodes = makeNodeColumns(this.nodeCapacity);
+    this.edges = makeEdgeColumns(this.edgeCapacity);
+    this.nodeIds = new IdIndex(this.nodeCapacity, (s) => !(this.nodes.flags[s] & NodeFlag.DEAD), () => this.nodeHighWater);
+    this.edgeIds = new IdIndex(this.edgeCapacity, (s) => !(this.edges.flags[s] & EdgeFlag.DEAD), () => this.edgeHighWater);
+    this.adjacency = new DeltaAdjacency(this);
+    this.history = new Hist(this, init.history?.maxSteps ?? 200, init.history?.maxBytes ?? 256 * 1024 * 1024);
+    if (init.nodes) this.bulkNodes(init.nodes);
+    if (init.edges) this.bulkEdges(init.edges);
+  }
+
+  /* ----------------------------------------------------------- bulk init */
+
+  private bulkNodes(n: NonNullable<GraphStoreInit['nodes']>) {
+    const ids = n.ids;
+    const m = ids.length;
+    const N = this.nodes;
+    let identity = true;
+    for (let i = 0; i < m; i++) {
+      if (ids[i] !== i) {
+        identity = false;
+        break;
+      }
+    }
+    this.nodeHighWater = m;
+    if (!identity) {
+      for (let i = 0; i < m; i++) {
+        const id = ids[i] as NodeId;
+        if (this.nodeIds.has(id)) throw new Error(`topo-graph: duplicate node id ${String(id)}`);
+        this.nodeIds.set(id, i);
+      }
+    }
+    if (n.position) {
+      const P = n.position;
+      for (let i = 0; i < m; i++) {
+        N.position[i * 4] = P[i * 3];
+        N.position[i * 4 + 1] = P[i * 3 + 1];
+        N.position[i * 4 + 2] = this.dims === 3 ? P[i * 3 + 2] : 0;
+      }
+    } else {
+      this.scatter(0, m);
+    }
+    const color = toU32Colors(n.color);
+    if (color) N.color.set(color.subarray(0, m));
+    else N.color.fill(this.defaults.nodeColor, 0, m);
+    if (n.size) N.size.set(n.size.subarray(0, m));
+    else N.size.fill(this.defaults.nodeSize, 0, m);
+    N.mass.fill(1, 0, m);
+    N.flags.fill(0, 0, m);
+    for (const [k, v] of Object.entries(n.attrs ?? {})) this.nodeAttrs.set(k, v);
+    this.nodeCount = m;
+    this.markDirty('node', 'position', 0, m);
+    this.markDirty('node', 'color', 0, m);
+    this.markDirty('node', 'size', 0, m);
+    this.markDirty('node', 'flags', 0, m);
+  }
+
+  private bulkEdges(e: NonNullable<GraphStoreInit['edges']>) {
+    const m = e.source.length;
+    const src = new Uint32Array(m), dst = new Uint32Array(m);
+    let k = 0;
+    const keep = new Uint32Array(m); // input index of each kept edge
+    for (let i = 0; i < m; i++) {
+      const a = e.bySlot ? Number(e.source[i]) : this.slotOf(e.source[i] as NodeId);
+      const b = e.bySlot ? Number(e.target[i]) : this.slotOf(e.target[i] as NodeId);
+      if (a < 0 || b < 0 || a >= this.nodeHighWater || b >= this.nodeHighWater) continue;
+      src[k] = a;
+      dst[k] = b;
+      keep[k] = i;
+      k++;
+    }
+    // source-slot order (stable counting sort, O(N + E)) for GPU memory locality
+    let order: Uint32Array;
+    if (e.preserveOrder) {
+      order = new Uint32Array(k);
+      for (let i = 0; i < k; i++) order[i] = i;
+    } else {
+      const count = new Uint32Array(this.nodeHighWater + 1);
+      for (let i = 0; i < k; i++) count[src[i] + 1]++;
+      for (let i = 0; i < this.nodeHighWater; i++) count[i + 1] += count[i];
+      order = new Uint32Array(k);
+      for (let i = 0; i < k; i++) order[count[src[i]]++] = i;
+    }
+    const E = this.edges;
+    const color = toU32Colors(e.color);
+    const dirFlag = e.directed ? EdgeFlag.DIRECTED : 0;
+    for (let j = 0; j < k; j++) {
+      const i = order[j];
+      const inIdx = keep[i];
+      E.src[j] = src[i];
+      E.dst[j] = dst[i];
+      E.color[j] = color ? color[inIdx] : this.defaults.edgeColor;
+      E.width[j] = e.width ? e.width[inIdx] : this.defaults.edgeWidth;
+      E.curvature[j] = e.curvature ? e.curvature[inIdx] : 0;
+      E.flags[j] = dirFlag;
+    }
+    this.edgeHighWater = k;
+    if (e.ids) {
+      for (let j = 0; j < k; j++) {
+        const id = e.ids[keep[order[j]]] as EdgeId;
+        if (this.edgeIds.has(id)) throw new Error(`topo-graph: duplicate edge id ${String(id)}`);
+        this.edgeIds.set(id, j);
+      }
+      this.nextAutoEdgeId = k;
+    } else {
+      this.nextAutoEdgeId = k; // auto ids == slots (identity, no storage)
+    }
+    this.edgeCount = k;
+    this.adjacency.invalidate();
+    for (const c of ['src', 'dst', 'color', 'width', 'curvature', 'flags'] as EdgeColumnName[]) this.markDirty('edge', c, 0, k);
+    this.dirty.topologyChanged = true;
+  }
+
+  private scatter(from: number, to: number) {
+    const R = Math.cbrt(Math.max(1, to)) * 10;
+    for (let i = from; i < to; i++) {
+      this.nodes.position[i * 4] = (Math.random() - 0.5) * R;
+      this.nodes.position[i * 4 + 1] = (Math.random() - 0.5) * R;
+      this.nodes.position[i * 4 + 2] = this.dims === 3 ? (Math.random() - 0.5) * R : 0;
+    }
+  }
+
+  /* -------------------------------------------------------------- capacity */
+
+  private growNodes(need: number) {
+    if (need <= this.nodeCapacity) return;
+    const cap = Math.max(need, this.nodeCapacity * 2);
+    const o = this.nodes, x = makeNodeColumns(cap);
+    x.position.set(o.position);
+    x.color.set(o.color);
+    x.size.set(o.size);
+    x.flags.set(o.flags);
+    x.mass.set(o.mass);
+    this.nodes = x;
+    this.nodeCapacity = cap;
+    this.nodeIds.grow(cap);
+    this.dirty.nodesGrown = true;
+  }
+
+  private growEdges(need: number) {
+    if (need <= this.edgeCapacity) return;
+    const cap = Math.max(need, this.edgeCapacity * 2);
+    const o = this.edges, x = makeEdgeColumns(cap);
+    x.src.set(o.src);
+    x.dst.set(o.dst);
+    x.color.set(o.color);
+    x.width.set(o.width);
+    x.curvature.set(o.curvature);
+    x.flags.set(o.flags);
+    this.edges = x;
+    this.edgeCapacity = cap;
+    this.edgeIds.grow(cap);
+    this.dirty.edgesGrown = true;
+  }
+
+  private takeNodeSlot(): number {
+    while (this.freeNodes.length) {
+      const s = this.freeNodes.pop()!;
+      if (this.nodes.flags[s] & NodeFlag.DEAD) return s; // entries can be stale after undo revived the slot
+    }
+    this.growNodes(this.nodeHighWater + 1);
+    return this.nodeHighWater++;
+  }
+
+  private takeEdgeSlot(): number {
+    while (this.freeEdges.length) {
+      const s = this.freeEdges.pop()!;
+      if (this.edges.flags[s] & EdgeFlag.DEAD) return s;
+    }
+    this.growEdges(this.edgeHighWater + 1);
+    return this.edgeHighWater++;
+  }
+
+  /* --------------------------------------------------------------- lookups */
+
+  slotOf(id: NodeId) {
+    return this.nodeIds.get(id);
+  }
+  idOf(slot: number) {
+    if (slot < 0 || slot >= this.nodeHighWater || this.nodes.flags[slot] & NodeFlag.DEAD) return undefined;
+    return this.nodeIds.idOf(slot);
+  }
+  edgeSlotOf(id: EdgeId) {
+    return this.edgeIds.get(id);
+  }
+  edgeIdOf(slot: number) {
+    if (slot < 0 || slot >= this.edgeHighWater || this.edges.flags[slot] & EdgeFlag.DEAD) return undefined;
+    return this.edgeIds.idOf(slot);
+  }
+  attr(target: 'node' | 'edge', name: string) {
+    return (target === 'node' ? this.nodeAttrs : this.edgeAttrs).get(name);
+  }
+
+  /* --------------------------------------------------------------- dirty */
+
+  markDirty(target: 'node' | 'edge', column: NodeColumnName | EdgeColumnName, start: number, end: number) {
+    if (end <= start) return;
+    const x = (target === 'node' ? this.dirty.nodes : this.dirty.edges) as Record<string, DirtyRange[] | undefined>;
+    const r = x[column]?.[0];
+    x[column] = [r ? { start: Math.min(r.start, start), end: Math.max(r.end, end) } : { start, end }];
+  }
+
+  takeDirty(): DirtySet {
+    const d = this.dirty;
+    this.dirty = emptyDirty();
+    return d;
+  }
+
+  setNodeFlag(slots: ArrayLike<number>, flag: number, on: boolean) {
+    const F = this.nodes.flags;
+    let lo = Infinity, hi = -1;
+    for (let i = 0; i < slots.length; i++) {
+      const s = slots[i];
+      if (s < 0 || s >= this.nodeHighWater) continue;
+      F[s] = on ? F[s] | flag : F[s] & ~flag;
+      if (s < lo) lo = s;
+      if (s > hi) hi = s;
+    }
+    if (hi >= lo) this.markDirty('node', 'flags', lo, hi + 1);
+  }
+
+  setEdgeFlag(slots: ArrayLike<number>, flag: number, on: boolean) {
+    const F = this.edges.flags;
+    let lo = Infinity, hi = -1;
+    for (let i = 0; i < slots.length; i++) {
+      const s = slots[i];
+      if (s < 0 || s >= this.edgeHighWater) continue;
+      F[s] = on ? F[s] | flag : F[s] & ~flag;
+      if (s < lo) lo = s;
+      if (s > hi) hi = s;
+    }
+    if (hi >= lo) this.markDirty('edge', 'flags', lo, hi + 1);
+  }
+
+  clearNodeFlag(flag: number) {
+    const F = this.nodes.flags, n = this.nodeHighWater;
+    let lo = Infinity, hi = -1;
+    for (let i = 0; i < n; i++) {
+      if (F[i] & flag) {
+        F[i] &= ~flag;
+        if (i < lo) lo = i;
+        hi = i;
+      }
+    }
+    if (hi >= lo) this.markDirty('node', 'flags', lo, hi + 1);
+  }
+
+  clearEdgeFlag(flag: number) {
+    const F = this.edges.flags, n = this.edgeHighWater;
+    let lo = Infinity, hi = -1;
+    for (let i = 0; i < n; i++) {
+      if (F[i] & flag) {
+        F[i] &= ~flag;
+        if (i < lo) lo = i;
+        hi = i;
+      }
+    }
+    if (hi >= lo) this.markDirty('edge', 'flags', lo, hi + 1);
+  }
+
+  onChange(fn: (b: ChangeBatch) => void) {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+
+  private emit(ops: ChangeOp[], source: ChangeBatch['source']) {
+    this.version++;
+    const b: ChangeBatch = { ops, source, version: this.version };
+    for (const fn of [...this.listeners]) fn(b);
+  }
+
+  estimateGpuBytes() {
+    // GPU layout: pos vec4f + packed attrs vec4u per node; endpoints vec2u + attrs vec4u per edge; + visible lists
+    return this.nodeCapacity * (16 + 16 + 16 + 8) + this.edgeCapacity * (8 + 16 + 4);
+  }
+
+  /* ------------------------------------------------------------- row images */
+
+  captureNodes(slots: ArrayLike<number>): NodeRows {
+    const k = slots.length, N = this.nodes;
+    const r: NodeRows = {
+      kind: 'n',
+      slots: Uint32Array.from(slots),
+      ids: new Array(k),
+      position: new Float32Array(k * 4),
+      color: new Uint32Array(k),
+      size: new Float32Array(k),
+      flags: new Uint32Array(k),
+      mass: new Float32Array(k),
+      attrs: new Map(),
+    };
+    for (let i = 0; i < k; i++) {
+      const s = slots[i];
+      const inRange = s < this.nodeHighWater;
+      r.ids[i] = inRange && !(N.flags[s] & NodeFlag.DEAD) ? this.nodeIds.idOf(s) : undefined;
+      r.position.set(N.position.subarray(s * 4, s * 4 + 4), i * 4);
+      r.color[i] = N.color[s];
+      r.size[i] = N.size[s];
+      r.flags[i] = inRange ? N.flags[s] : NodeFlag.DEAD;
+      r.mass[i] = N.mass[s];
+    }
+    for (const [name, col] of this.nodeAttrs) {
+      const vals = new Array(k);
+      for (let i = 0; i < k; i++) vals[i] = (col as ArrayLike<unknown>)[slots[i]];
+      r.attrs.set(name, vals);
+    }
+    return r;
+  }
+
+  captureEdges(slots: ArrayLike<number>): EdgeRows {
+    const k = slots.length, E = this.edges;
+    const r: EdgeRows = {
+      kind: 'e',
+      slots: Uint32Array.from(slots),
+      ids: new Array(k),
+      src: new Uint32Array(k),
+      dst: new Uint32Array(k),
+      color: new Uint32Array(k),
+      width: new Float32Array(k),
+      curvature: new Float32Array(k),
+      flags: new Uint32Array(k),
+      attrs: new Map(),
+    };
+    for (let i = 0; i < k; i++) {
+      const s = slots[i];
+      const inRange = s < this.edgeHighWater;
+      r.ids[i] = inRange && !(E.flags[s] & EdgeFlag.DEAD) ? this.edgeIds.idOf(s) : undefined;
+      r.src[i] = E.src[s];
+      r.dst[i] = E.dst[s];
+      r.color[i] = E.color[s];
+      r.width[i] = E.width[s];
+      r.curvature[i] = E.curvature[s];
+      r.flags[i] = inRange ? E.flags[s] : EdgeFlag.DEAD;
+    }
+    for (const [name, col] of this.edgeAttrs) {
+      const vals = new Array(k);
+      for (let i = 0; i < k; i++) vals[i] = (col as ArrayLike<unknown>)[slots[i]];
+      r.attrs.set(name, vals);
+    }
+    return r;
+  }
+
+  /** Write a row image back (undo / redo). Returns change ops describing the transition. */
+  restoreRows(r: Rows, ops: ChangeOp[]) {
+    if (r.kind === 'n') this.restoreNodes(r, ops);
+    else this.restoreEdges(r, ops);
+  }
+
+  private restoreNodes(r: NodeRows, ops: ChangeOp[]) {
+    const N = this.nodes;
+    const added: NodeId[] = [], removed: NodeId[] = [], moved: NodeId[] = [];
+    let lo = Infinity, hi = -1;
+    for (let i = 0; i < r.slots.length; i++) {
+      const s = r.slots[i];
+      if (s >= this.nodeHighWater) {
+        this.growNodes(s + 1);
+        this.nodeHighWater = s + 1;
+      }
+      const wasAlive = !(N.flags[s] & NodeFlag.DEAD) && s < this.nodeHighWater;
+      const willAlive = !(r.flags[i] & NodeFlag.DEAD);
+      const oldId = wasAlive ? this.nodeIds.idOf(s) : undefined;
+      const px = N.position[s * 4], py = N.position[s * 4 + 1], pz = N.position[s * 4 + 2];
+      N.position.set(r.position.subarray(i * 4, i * 4 + 4), s * 4);
+      N.color[s] = r.color[i];
+      N.size[s] = r.size[i];
+      N.mass[s] = r.mass[i];
+      N.flags[s] = (N.flags[s] & ~NODE_PERSIST) | (r.flags[i] & NODE_PERSIST);
+      if (wasAlive && !willAlive) {
+        this.nodeIds.clearSlot(s);
+        this.freeNodes.push(s);
+        this.nodeCount--;
+        removed.push(oldId!);
+      } else if (!wasAlive && willAlive) {
+        this.nodeIds.set(r.ids[i]!, s);
+        this.nodeCount++;
+        added.push(r.ids[i]!);
+      } else if (willAlive) {
+        if (oldId !== r.ids[i]) this.nodeIds.set(r.ids[i]!, s);
+        if (px !== N.position[s * 4] || py !== N.position[s * 4 + 1] || pz !== N.position[s * 4 + 2]) moved.push(r.ids[i]!);
+      }
+      for (const [name, vals] of r.attrs) this.attrColumn('node', name)[s] = vals[i];
+      if (s < lo) lo = s;
+      if (s > hi) hi = s;
+    }
+    if (hi >= lo) for (const c of ['position', 'color', 'size', 'flags'] as NodeColumnName[]) this.markDirty('node', c, lo, hi + 1);
+    if (removed.length) ops.push({ type: 'remove', nodeIds: removed, edgeIds: [] });
+    if (added.length) ops.push({ type: 'addNodes', ids: added });
+    if (moved.length) ops.push({ type: 'move', ids: moved });
+    if (removed.length || added.length) this.adjacency.nodesChanged();
+  }
+
+  private restoreEdges(r: EdgeRows, ops: ChangeOp[]) {
+    const E = this.edges;
+    const added: EdgeId[] = [], removed: EdgeId[] = [], addedSlots: number[] = [];
+    let lo = Infinity, hi = -1;
+    for (let i = 0; i < r.slots.length; i++) {
+      const s = r.slots[i];
+      if (s >= this.edgeHighWater) {
+        this.growEdges(s + 1);
+        this.edgeHighWater = s + 1;
+      }
+      const wasAlive = !(E.flags[s] & EdgeFlag.DEAD);
+      const willAlive = !(r.flags[i] & EdgeFlag.DEAD);
+      const oldId = wasAlive ? this.edgeIds.idOf(s) : undefined;
+      E.src[s] = r.src[i];
+      E.dst[s] = r.dst[i];
+      E.color[s] = r.color[i];
+      E.width[s] = r.width[i];
+      E.curvature[s] = r.curvature[i];
+      E.flags[s] = (E.flags[s] & ~EDGE_PERSIST) | (r.flags[i] & EDGE_PERSIST);
+      if (wasAlive && !willAlive) {
+        this.edgeIds.clearSlot(s);
+        this.freeEdges.push(s);
+        this.edgeCount--;
+        removed.push(oldId!);
+      } else if (!wasAlive && willAlive) {
+        this.edgeIds.set(r.ids[i]!, s);
+        this.edgeCount++;
+        added.push(r.ids[i]!);
+        addedSlots.push(s);
+      }
+      for (const [name, vals] of r.attrs) this.attrColumn('edge', name)[s] = vals[i];
+      if (s < lo) lo = s;
+      if (s > hi) hi = s;
+    }
+    if (hi >= lo) for (const c of ['src', 'dst', 'color', 'width', 'curvature', 'flags'] as EdgeColumnName[]) this.markDirty('edge', c, lo, hi + 1);
+    if (removed.length) {
+      this.adjacency.edgesRemoved(removed.length);
+      ops.push({ type: 'remove', nodeIds: [], edgeIds: removed });
+    }
+    if (addedSlots.length) {
+      this.adjacency.edgesAdded(addedSlots);
+      ops.push({ type: 'addEdges', ids: added });
+    }
+    if (removed.length || added.length) this.dirty.topologyChanged = true;
+  }
+
+  private attrColumn(target: 'node' | 'edge', name: string): unknown[] {
+    const map = target === 'node' ? this.nodeAttrs : this.edgeAttrs;
+    let col = map.get(name);
+    if (!col) {
+      col = [];
+      map.set(name, col);
+    } else if (!Array.isArray(col)) {
+      // typed / foreign column from bulk init: convert once to a writable array
+      col = Array.from(col);
+      map.set(name, col);
+    }
+    return col as unknown[];
+  }
+
+  /* ------------------------------------------------------------ commands */
+
+  apply(cmds: Command | Command[]) {
+    const list = Array.isArray(cmds) ? cmds : [cmds];
+    const ops: ChangeOp[] = [];
+    const rec = { before: [] as Rows[], after: [] as (() => Rows)[] };
+    this.rec = rec;
+    try {
+      for (const c of list) {
+        const op = this.exec(c);
+        if (op) ops.push(op);
+      }
+    } finally {
+      this.rec = null;
+    }
+    if (!ops.length) return;
+    const after = rec.after.map((f) => f());
+    this.history.record({ before: rec.before, after, bytes: [...rec.before, ...after].reduce((s, r) => s + rowBytes(r), 0) });
+    this.emit(ops, 'apply');
+  }
+
+  /** Record before-images now and after-images at the end of the batch. */
+  private touchNodes(slots: number[]) {
+    if (!this.rec || !slots.length) return;
+    const snap = Uint32Array.from(slots);
+    this.rec.before.push(this.captureNodes(snap));
+    this.rec.after.push(() => this.captureNodes(snap));
+  }
+  private touchEdges(slots: number[]) {
+    if (!this.rec || !slots.length) return;
+    const snap = Uint32Array.from(slots);
+    this.rec.before.push(this.captureEdges(snap));
+    this.rec.after.push(() => this.captureEdges(snap));
+  }
+
+  private exec(c: Command): ChangeOp | null {
+    switch (c.type) {
+      case 'addNodes':
+        return this.addNodes(c);
+      case 'addEdges':
+        return this.addEdges(c);
+      case 'remove':
+        return this.remove(c);
+      case 'setAttrs':
+        return this.setAttrs(c);
+      case 'move':
+        return this.move(c);
+      case 'pin':
+        return this.pin(c);
+    }
+  }
+
+  private addNodes(c: Extract<Command, { type: 'addNodes' }>): ChangeOp | null {
+    const ids = c.ids;
+    const slots: number[] = [], out: NodeId[] = [], unplaced: NodeId[] = [], idx: number[] = [];
+    const seen = new Set<NodeId>();
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i] as NodeId;
+      if (seen.has(id) || this.nodeIds.has(id)) continue;
+      seen.add(id);
+      slots.push(this.reserveNodeSlot());
+      out.push(id);
+      idx.push(i);
+    }
+    if (!slots.length) return null;
+    this.touchNodes(slots);
+    const N = this.nodes;
+    for (let k = 0; k < slots.length; k++) {
+      const s = slots[k], i = idx[k], id = out[k];
+      N.flags[s] = NodeFlag.NEW;
+      this.nodeIds.set(id, s);
+      N.color[s] = c.color ? c.color[i] : this.defaults.nodeColor;
+      N.size[s] = c.size ? c.size[i] : this.defaults.nodeSize;
+      N.mass[s] = 1;
+      if (c.position) {
+        N.position[s * 4] = c.position[i * 3];
+        N.position[s * 4 + 1] = c.position[i * 3 + 1];
+        N.position[s * 4 + 2] = this.dims === 3 ? c.position[i * 3 + 2] : 0;
+      } else {
+        const j = 1 + Math.random();
+        N.position[s * 4] = (Math.random() - 0.5) * j;
+        N.position[s * 4 + 1] = (Math.random() - 0.5) * j;
+        N.position[s * 4 + 2] = this.dims === 3 ? (Math.random() - 0.5) * j : 0;
+        unplaced.push(id);
+      }
+      N.position[s * 4 + 3] = 0;
+      for (const name of this.nodeAttrs.keys()) this.attrColumn('node', name)[s] = undefined;
+      for (const [name, vals] of Object.entries(c.attrs ?? {})) this.attrColumn('node', name)[s] = vals[i];
+      this.nodeCount++;
+    }
+    this.markSlots('node', slots, ['position', 'color', 'size', 'flags']);
+    this.adjacency.nodesChanged();
+    return { type: 'addNodes', ids: out, ...(unplaced.length ? { unplaced } : {}) };
+  }
+
+  /** Pick a slot for a new node without committing it (it is DEAD until written). */
+  private reserveNodeSlot(): number {
+    const s = this.takeNodeSlot();
+    // keep the slot marked DEAD until the caller writes it so before-images capture "absent"
+    this.nodes.flags[s] = NodeFlag.DEAD;
+    return s;
+  }
+
+  private reserveEdgeSlot(): number {
+    const s = this.takeEdgeSlot();
+    this.edges.flags[s] = EdgeFlag.DEAD;
+    return s;
+  }
+
+  private addEdges(c: Extract<Command, { type: 'addEdges' }>): ChangeOp | null {
+    const n = Math.min(c.source.length, c.target.length);
+    const slots: number[] = [], out: EdgeId[] = [], ends: number[] = [], idx: number[] = [];
+    const seenIds = new Set<EdgeId>();
+    for (let i = 0; i < n; i++) {
+      const a = this.slotOf(c.source[i] as NodeId), b = this.slotOf(c.target[i] as NodeId);
+      if (a < 0 || b < 0) continue;
+      const given = c.ids?.[i];
+      if (given !== undefined && (seenIds.has(given) || this.edgeIds.has(given))) continue;
+      if (given !== undefined) seenIds.add(given);
+      const s = this.reserveEdgeSlot();
+      slots.push(s);
+      ends.push(a, b);
+      idx.push(i);
+      out.push(given as EdgeId);
+    }
+    if (!slots.length) return null;
+    this.touchEdges(slots);
+    const E = this.edges;
+    for (let k = 0; k < slots.length; k++) {
+      const s = slots[k], i = idx[k];
+      let id = out[k];
+      if (id === undefined) {
+        // auto id: identity when the slot is fresh and unused as an id, else a new unique number
+        id = s === this.nextAutoEdgeId && !this.edgeIds.has(s) ? s : this.nextFreeAutoId();
+        if (id === s) this.nextAutoEdgeId = Math.max(this.nextAutoEdgeId, s + 1);
+        out[k] = id;
+      }
+      E.src[s] = ends[k * 2];
+      E.dst[s] = ends[k * 2 + 1];
+      E.color[s] = c.color ? c.color[i] : this.defaults.edgeColor;
+      E.width[s] = c.width ? c.width[i] : this.defaults.edgeWidth;
+      E.curvature[s] = c.curvature ? c.curvature[i] : 0;
+      E.flags[s] = (c.directed ? EdgeFlag.DIRECTED : 0) | EdgeFlag.NEW;
+      this.edgeIds.set(id, s);
+      for (const name of this.edgeAttrs.keys()) this.attrColumn('edge', name)[s] = undefined;
+      this.edgeCount++;
+    }
+    this.markSlots('edge', slots, ['src', 'dst', 'color', 'width', 'curvature', 'flags']);
+    this.adjacency.edgesAdded(slots);
+    this.dirty.topologyChanged = true;
+    return { type: 'addEdges', ids: out };
+  }
+
+  private nextFreeAutoId(): number {
+    let id = Math.max(this.nextAutoEdgeId, this.edgeHighWater);
+    while (this.edgeIds.has(id)) id++;
+    this.nextAutoEdgeId = id + 1;
+    return id;
+  }
+
+  private remove(c: Extract<Command, { type: 'remove' }>): ChangeOp | null {
+    const nodeSlots: number[] = [];
+    const nodeSet = new Set<number>();
+    for (const id of Array.from(c.nodeIds ?? []) as NodeId[]) {
+      const s = this.slotOf(id);
+      if (s >= 0 && !nodeSet.has(s)) {
+        nodeSet.add(s);
+        nodeSlots.push(s);
+      }
+    }
+    // incident edges (via adjacency, O(degree)) + explicit edges
+    const edgeSet = new Set<number>();
+    for (const s of nodeSlots) this.adjacency.forEachNeighbor(s, (_n, e) => edgeSet.add(e));
+    for (const id of Array.from(c.edgeIds ?? []) as EdgeId[]) {
+      const e = this.edgeSlotOf(id);
+      if (e >= 0) edgeSet.add(e);
+    }
+    const edgeSlots = [...edgeSet];
+    if (!nodeSlots.length && !edgeSlots.length) return null;
+    this.touchEdges(edgeSlots);
+    this.touchNodes(nodeSlots);
+    const nodeIds: NodeId[] = [], edgeIds: EdgeId[] = [];
+    for (const e of edgeSlots) {
+      edgeIds.push(this.edgeIds.idOf(e)!);
+      this.edges.flags[e] |= EdgeFlag.DEAD;
+      this.edgeIds.clearSlot(e);
+      this.freeEdges.push(e);
+      this.edgeCount--;
+    }
+    for (const s of nodeSlots) {
+      nodeIds.push(this.nodeIds.idOf(s)!);
+      this.nodes.flags[s] |= NodeFlag.DEAD;
+      this.nodeIds.clearSlot(s);
+      this.freeNodes.push(s);
+      this.nodeCount--;
+    }
+    this.markSlots('edge', edgeSlots, ['flags']);
+    this.markSlots('node', nodeSlots, ['flags']);
+    if (edgeSlots.length) this.adjacency.edgesRemoved(edgeSlots.length);
+    if (nodeSlots.length) this.adjacency.nodesChanged();
+    this.dirty.topologyChanged = true;
+    return { type: 'remove', nodeIds, edgeIds };
+  }
+
+  private setAttrs(c: Extract<Command, { type: 'setAttrs' }>): ChangeOp | null {
+    const node = c.target === 'node';
+    const slots: number[] = [], ids: (NodeId | EdgeId)[] = [], vi: number[] = [];
+    for (let i = 0; i < c.ids.length; i++) {
+      const id = c.ids[i] as NodeId;
+      const s = node ? this.slotOf(id) : this.edgeSlotOf(id);
+      if (s < 0) continue;
+      slots.push(s);
+      ids.push(id);
+      vi.push(i);
+    }
+    if (!slots.length) return null;
+    const builtin = node ? ['color', 'size', 'mass'].includes(c.column) : ['color', 'width', 'curvature'].includes(c.column);
+    if (!builtin) this.attrColumn(c.target, c.column); // make sure the column exists before the before-image
+    if (node) this.touchNodes(slots);
+    else this.touchEdges(slots);
+    if (builtin) {
+      const col = (node ? this.nodes : this.edges)[c.column as keyof (NodeColumns | EdgeColumns)] as Uint32Array | Float32Array;
+      for (let k = 0; k < slots.length; k++) col[slots[k]] = Number(c.values[vi[k]]);
+      this.markSlots(c.target, slots, [c.column as NodeColumnName & EdgeColumnName]);
+    } else {
+      const col = this.attrColumn(c.target, c.column);
+      for (let k = 0; k < slots.length; k++) col[slots[k]] = c.values[vi[k]];
+    }
+    return { type: 'setAttrs', target: c.target, column: c.column, ids };
+  }
+
+  private move(c: Extract<Command, { type: 'move' }>): ChangeOp | null {
+    const slots: number[] = [], ids: NodeId[] = [], vi: number[] = [];
+    for (let i = 0; i < c.ids.length; i++) {
+      const s = this.slotOf(c.ids[i] as NodeId);
+      if (s < 0) continue;
+      slots.push(s);
+      ids.push(c.ids[i] as NodeId);
+      vi.push(i);
+    }
+    if (!slots.length) return null;
+    this.touchNodes(slots);
+    const P = this.nodes.position;
+    for (let k = 0; k < slots.length; k++) {
+      const s = slots[k], i = vi[k];
+      P[s * 4] = c.positions[i * 3];
+      P[s * 4 + 1] = c.positions[i * 3 + 1];
+      P[s * 4 + 2] = this.dims === 3 ? c.positions[i * 3 + 2] : 0;
+    }
+    this.markSlots('node', slots, ['position']);
+    return { type: 'move', ids };
+  }
+
+  private pin(c: Extract<Command, { type: 'pin' }>): ChangeOp | null {
+    const slots: number[] = [], ids: NodeId[] = [];
+    for (let i = 0; i < c.ids.length; i++) {
+      const s = this.slotOf(c.ids[i] as NodeId);
+      if (s < 0) continue;
+      slots.push(s);
+      ids.push(c.ids[i] as NodeId);
+    }
+    if (!slots.length) return null;
+    this.touchNodes(slots);
+    const F = this.nodes.flags;
+    for (const s of slots) F[s] = c.pinned ? F[s] | NodeFlag.PINNED : F[s] & ~NodeFlag.PINNED;
+    this.markSlots('node', slots, ['flags']);
+    return { type: 'pin', ids, pinned: c.pinned };
+  }
+
+  private markSlots(target: 'node' | 'edge', slots: number[], cols: string[]) {
+    if (!slots.length) return;
+    let lo = Infinity, hi = -1;
+    for (const s of slots) {
+      if (s < lo) lo = s;
+      if (s > hi) hi = s;
+    }
+    for (const c of cols) this.markDirty(target as 'node', c as NodeColumnName, lo, hi + 1);
+  }
+
+  /** Apply a recorded step in one direction and emit the resulting change batch. */
+  replay(rows: Rows[], source: 'undo' | 'redo') {
+    const ops: ChangeOp[] = [];
+    // undo: reverse order of before-images; redo: forward order of after-images
+    const list = source === 'undo' ? [...rows].reverse() : rows;
+    for (const r of list) this.restoreRows(r, ops);
+    this.emit(mergeOps(ops), source);
+  }
+
+  /* ------------------------------------------------------------ compaction */
+
+  /**
+   * Drop dead slots when they exceed `threshold` of capacity in use. Live nodes keep their order;
+   * live edges are re-emitted in source order (GPU locality). User ids stay valid; history is cleared
+   * because it refers to slots.
+   */
+  compact(threshold = 0.25): boolean {
+    const deadN = this.nodeHighWater - this.nodeCount, deadE = this.edgeHighWater - this.edgeCount;
+    if (deadN <= this.nodeHighWater * threshold && deadE <= this.edgeHighWater * threshold) return false;
+    const N = this.nodes, E = this.edges;
+    const remap = new Int32Array(this.nodeHighWater).fill(NO_SLOT);
+    const nn = makeNodeColumns(this.nodeCapacity);
+    const nodeIds = new IdIndex(this.nodeCapacity, (s) => !(this.nodes.flags[s] & NodeFlag.DEAD), () => this.nodeHighWater);
+    const nAttrs = new Map<string, unknown[]>();
+    for (const k of this.nodeAttrs.keys()) nAttrs.set(k, []);
+    let k = 0;
+    const pendingIds: [NodeId, number][] = [];
+    for (let s = 0; s < this.nodeHighWater; s++) {
+      if (N.flags[s] & NodeFlag.DEAD) continue;
+      remap[s] = k;
+      nn.position.set(N.position.subarray(s * 4, s * 4 + 4), k * 4);
+      nn.color[k] = N.color[s];
+      nn.size[k] = N.size[s];
+      nn.flags[k] = N.flags[s];
+      nn.mass[k] = N.mass[s];
+      pendingIds.push([this.nodeIds.idOf(s)!, k]);
+      for (const [name, col] of this.nodeAttrs) nAttrs.get(name)![k] = (col as ArrayLike<unknown>)[s];
+      k++;
+    }
+    // edges in source order
+    const live: number[] = [];
+    for (let e = 0; e < this.edgeHighWater; e++) if (!(E.flags[e] & EdgeFlag.DEAD) && remap[E.src[e]] >= 0 && remap[E.dst[e]] >= 0) live.push(e);
+    live.sort((a, b) => remap[E.src[a]] - remap[E.src[b]] || a - b);
+    const ne = makeEdgeColumns(this.edgeCapacity);
+    const eAttrs = new Map<string, unknown[]>();
+    for (const name of this.edgeAttrs.keys()) eAttrs.set(name, []);
+    const pendingEdgeIds: [EdgeId, number][] = [];
+    live.forEach((e, j) => {
+      ne.src[j] = remap[E.src[e]];
+      ne.dst[j] = remap[E.dst[e]];
+      ne.color[j] = E.color[e];
+      ne.width[j] = E.width[e];
+      ne.curvature[j] = E.curvature[e];
+      ne.flags[j] = E.flags[e];
+      pendingEdgeIds.push([this.edgeIds.idOf(e)!, j]);
+      for (const [name, col] of this.edgeAttrs) eAttrs.get(name)![j] = (col as ArrayLike<unknown>)[e];
+    });
+    this.nodes = nn;
+    this.edges = ne;
+    this.nodeHighWater = this.nodeCount = k;
+    this.edgeHighWater = this.edgeCount = live.length;
+    this.nodeIds = nodeIds;
+    for (const [id, s] of pendingIds) this.nodeIds.set(id, s);
+    this.edgeIds = new IdIndex(this.edgeCapacity, (s) => !(this.edges.flags[s] & EdgeFlag.DEAD), () => this.edgeHighWater);
+    for (const [id, s] of pendingEdgeIds) this.edgeIds.set(id, s);
+    this.nodeAttrs = nAttrs;
+    this.edgeAttrs = eAttrs;
+    this.freeNodes = [];
+    this.freeEdges = [];
+    this.adjacency.invalidate();
+    this.history.clear();
+    this.dirty.nodesGrown = this.dirty.edgesGrown = this.dirty.topologyChanged = true;
+    this.version++;
+    return true;
+  }
 }
 
-export function createGraphStore(init: GraphStoreInit = {}): GraphStore { return new Store(init); }
+/* ------------------------------------------------------------------ history */
+
+class Hist implements History {
+  private undoStack: Step[] = [];
+  private redoStack: Step[] = [];
+  private bytes = 0;
+  private depth = 0;
+  private pending: Step | null = null;
+  private subs = new Set<() => void>();
+
+  constructor(
+    private s: Store,
+    private maxSteps: number,
+    private maxBytes: number,
+  ) {}
+
+  get canUndo() {
+    return this.undoStack.length > 0;
+  }
+  get canRedo() {
+    return this.redoStack.length > 0;
+  }
+
+  record(step: Step) {
+    if (this.depth > 0) {
+      if (!this.pending) this.pending = { before: [], after: [], bytes: 0 };
+      this.pending.before.push(...step.before);
+      this.pending.after.push(...step.after);
+      this.pending.bytes += step.bytes;
+      return;
+    }
+    this.push(step);
+  }
+
+  private push(step: Step) {
+    this.undoStack.push(step);
+    this.bytes += step.bytes;
+    for (const r of this.redoStack) this.bytes -= r.bytes;
+    this.redoStack = [];
+    while (this.undoStack.length > this.maxSteps || (this.bytes > this.maxBytes && this.undoStack.length > 1)) {
+      this.bytes -= this.undoStack.shift()!.bytes;
+    }
+    this.notify();
+  }
+
+  undo() {
+    const st = this.undoStack.pop();
+    if (!st) return false;
+    this.s.replay(st.before, 'undo');
+    this.redoStack.push(st);
+    this.notify();
+    return true;
+  }
+
+  redo() {
+    const st = this.redoStack.pop();
+    if (!st) return false;
+    this.s.replay(st.after, 'redo');
+    this.undoStack.push(st);
+    this.notify();
+    return true;
+  }
+
+  clear() {
+    this.undoStack = [];
+    this.redoStack = [];
+    this.bytes = 0;
+    this.notify();
+  }
+
+  transaction<T>(fn: () => T): T {
+    this.depth++;
+    try {
+      return fn();
+    } finally {
+      if (--this.depth === 0 && this.pending) {
+        const p = this.pending;
+        this.pending = null;
+        this.push(p);
+      }
+    }
+  }
+
+  subscribe(fn: () => void) {
+    this.subs.add(fn);
+    return () => {
+      this.subs.delete(fn);
+    };
+  }
+
+  private notify() {
+    for (const f of [...this.subs]) f();
+  }
+}
+
+/* -------------------------------------------------------------------- utils */
+
+function makeNodeColumns(n: number): NodeColumns {
+  const flags = new Uint32Array(n).fill(NodeFlag.DEAD);
+  return { position: new Float32Array(n * 4), color: new Uint32Array(n), size: new Float32Array(n), flags, mass: new Float32Array(n) };
+}
+
+function makeEdgeColumns(n: number): EdgeColumns {
+  const flags = new Uint32Array(n).fill(EdgeFlag.DEAD);
+  return { src: new Uint32Array(n), dst: new Uint32Array(n), color: new Uint32Array(n), width: new Float32Array(n), curvature: new Float32Array(n), flags };
+}
+
+function emptyDirty(): DirtySet {
+  return { nodes: {}, edges: {}, nodesGrown: false, edgesGrown: false, topologyChanged: false };
+}
+
+function toU32Colors(c: Uint32Array | Uint8Array | undefined): Uint32Array | undefined {
+  if (!c) return undefined;
+  if (c instanceof Uint32Array) return c;
+  return new Uint32Array(c.buffer, c.byteOffset, c.byteLength >> 2);
+}
+
+/** Merge per-row-image ops into one op per type (stable, compact events). */
+function mergeOps(ops: ChangeOp[]): ChangeOp[] {
+  const addN: NodeId[] = [], addE: EdgeId[] = [], remN: NodeId[] = [], remE: EdgeId[] = [], moved: NodeId[] = [];
+  for (const o of ops) {
+    if (o.type === 'addNodes') addN.push(...o.ids);
+    else if (o.type === 'addEdges') addE.push(...o.ids);
+    else if (o.type === 'remove') {
+      remN.push(...o.nodeIds);
+      remE.push(...o.edgeIds);
+    } else if (o.type === 'move') moved.push(...o.ids);
+  }
+  const out: ChangeOp[] = [];
+  if (remN.length || remE.length) out.push({ type: 'remove', nodeIds: remN, edgeIds: remE });
+  if (addN.length) out.push({ type: 'addNodes', ids: addN });
+  if (addE.length) out.push({ type: 'addEdges', ids: addE });
+  if (moved.length) out.push({ type: 'move', ids: moved });
+  return out;
+}
+
+export function createGraphStore(init: GraphStoreInit = {}): GraphStore {
+  return new Store(init);
+}
+
+export type { IdList };
 export * from './generators';
+export { DeltaAdjacency } from './adjacency';
