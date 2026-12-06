@@ -36,11 +36,11 @@ Legend: ✅ done and verified · 🟡 partial or deviates · ❌ not started
 | T34 `<GraphCanvas>` + hooks | ✅ | StrictMode-safe (serialized init per canvas), prop sync by identity. Next.js example not written yet |
 | T35 controlled mode | ✅ | React Flow-shaped props and helpers, verified in `react.html?controlled` |
 | T36 r3f | 🟡 | `<GraphLayer>` with GLSL ShaderMaterial impostors + LineSegments (WebGLRenderer). No TSL / WebGPURenderer materials |
-| T37 packaging | ✅ | Exports map per feature, `sideEffects: false`, size budget check (55.5 KB gz). Next.js (app router) and webpack 5 smoke builds via `pnpm smoke` (codex). Worker entry points and the `inlineWorker` build are unused until T08 |
+| T37 packaging | ✅ | Exports map per feature, `sideEffects: false`, size budget check (55.5 KB gz). Next.js (app router) and webpack 5 smoke builds via `pnpm smoke`. Worker entry points and the `inlineWorker` build are unused until T08 |
 | T38 docs | ✅ | README + docs/ |
 | T39 splatting | ✅ / ❌ | Edge density splatting done; cluster aggregation LOD not started |
 | T40 | ❌ | KDEEB bundling, WASM module, streaming |
-| T41 | ✅ | `<graph-canvas>` web component, `@topo-graph/vue`, `@topo-graph/svelte` (codex), all thin wrappers over `mount()` |
+| T41 | ✅ | `<graph-canvas>` web component, `@topo-graph/vue`, `@topo-graph/svelte`, all thin wrappers over `mount()` |
 | F2 Arrow, F16 SVG/PNG export | ✅ | `graphStoreFromArrow`, `exportSVG` (≤ 10k), `screenshot({ scale })` |
 
 ## Acceptance metrics (Apple M3 ≈ Tier B, Chrome)

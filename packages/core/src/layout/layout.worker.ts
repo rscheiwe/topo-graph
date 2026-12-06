@@ -1,2 +1,2 @@
-// layout worker entry (codex)
+// layout worker entry
 export {};

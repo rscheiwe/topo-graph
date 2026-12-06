@@ -1,6 +1,5 @@
 /**
- * Shared contracts between store / layout / edit (codex) and gpu / render / react (claude).
- * Change only with a heads-up on AMQ thread build/topo-graph.
+ * Shared contracts between store / layout / edit and gpu / render / react.
  *
  * Conventions:
  *  - "slot" = internal uint32 index into SoA columns. Slots never leak through public events.

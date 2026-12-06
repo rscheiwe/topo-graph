@@ -1,14 +1,48 @@
-# Agent Message Queue
-.agent-mail/
-.amqrc
+# dependencies
 node_modules/
+.pnpm-store/
+
+# build output
 dist/
-coverage/
+out/
+.next/
 *.tsbuildinfo
-.DS_Store
-bench-results/
+.vite/
+.turbo/
+.cache/
+
+# tests / benchmarks
+coverage/
 test-results/
 playwright-report/
+blob-report/
 bench-results/
 e2e/golden/*.actual.png
-.next/
+
+# logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# env
+.env
+.env.*
+!.env.example
+
+# editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+.eslintcache
+
+# local agent tooling
+.agent-mail/
+.amqrc
+.claude/
+CLAUDE.md
+AGENTS.md
