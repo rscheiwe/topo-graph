@@ -8,7 +8,7 @@ Legend: ✅ done and verified · 🟡 partial or deviates · ❌ not started
 | --- | --- | --- |
 | T01 scaffold | ✅ | pnpm monorepo, strict TS, tsup ESM, vitest, changesets; core has zero runtime deps |
 | T02 GPU layer | 🟡 | Two concrete backends (WebGPU, WebGL2) behind a `RenderBackend` interface instead of a generic buffers/pipelines HAL. Growable GPU buffers with GPU-side copy on growth; device-loss rebuild and WebGPU→WebGL2 fallback |
-| T03–T05 store / adjacency / command log | 🟡 | Functional and correct (e2e verified), but history uses whole-graph snapshots and adjacency rebuilds a full CSR. 1M load ~2.7 s, heap ~500 MB, edits O(N). Rewrite in progress (codex, card #2) |
+| T03–T05 store / adjacency / command log | ✅ | Row-image command history (O(touched), step + byte caps), identity-with-exceptions ID maps, typed bulk init with source-order edges, free lists, compaction in CSR order, delta-log adjacency. Property tests against a reference graph; PERF=1 gate at 1M/5M. 🟡 CSR rebuild is synchronous (no worker) and occurs every ~5% of edge churn |
 | T06 camera | ✅ | orbit / trackball / pan-zoom, inertia, fit/focus tweens, serializable |
 | T07 bench | ✅ | `pnpm bench`: frame percentiles, pick latency, highlight, edit script, long tasks, heap, JSON + markdown, 10% regression gate. No CI GPU runners in this repo |
 | T08 worker host | ❌ | `renderInWorker` is accepted and logged; rendering runs on the main thread. The renderer takes `HTMLCanvasElement \| OffscreenCanvas` and doesn't touch the DOM, so moving it into a worker is the next step |
@@ -32,7 +32,7 @@ Legend: ✅ done and verified · 🟡 partial or deviates · ❌ not started
 | T30 undo/redo wiring | ✅ | Keyboard, API, `useHistory` |
 | T31 HTML overlay | ✅ | Bounded portal layer with per-frame transforms and size-based handoff. 🟡 no occlusion-by-depth fade |
 | T32 layered plugin | ✅ | elkjs in a worker, 10k cap, animated, undoable |
-| T33 long-session test | ❌ | Blocked on the store rewrite |
+| T33 long-session test | ❌ | Unblocked by the store rewrite; not written yet |
 | T34 `<GraphCanvas>` + hooks | ✅ | StrictMode-safe (serialized init per canvas), prop sync by identity. Next.js example not written yet |
 | T35 controlled mode | ✅ | React Flow-shaped props and helpers, verified in `react.html?controlled` |
 | T36 r3f | 🟡 | `<GraphLayer>` with GLSL ShaderMaterial impostors + LineSegments (WebGLRenderer). No TSL / WebGPURenderer materials |
@@ -45,7 +45,7 @@ Legend: ✅ done and verified · 🟡 partial or deviates · ❌ not started
 
 ## Acceptance metrics (Apple M3 ≈ Tier B, Chrome)
 
-See [performance.md](./performance.md). Short version: rendering at 1M/5M is near the Tier B targets (orbit p95 ~35 ms, 2D p95 ~28 ms). Store-bound metrics (P3 load, P11 heap, E1–E6 at 100k+) fail until the store rewrite lands. Golden-image tests cover V1 (sphere intersections), V4 (1-px edge fan), V6 (label overlap) and V8 (selection / new-element accent) on both backends (`pnpm golden`, SSIM ≥ 0.98). V2 (orbit flicker) is automated as an edge-pixel popping metric: ≤ 1% of edge pixels change by more than 48/255 on a 0.1° orbit step; 0.02% measured on both backends. A literal 'mean ≤ 2/255' penalizes honest sub-pixel motion, and we measure 2.2/255. V3 (AO cost) is not automated.
+See [performance.md](./performance.md). Short version: rendering at 1M/5M is near the Tier B targets (orbit p95 ~35 ms, 2D p95 ~28 ms). Store-bound metrics now pass in Node and in the bench at 100k; P11 in the demo page is dominated by the demo's own dataset copies. Golden-image tests cover V1 (sphere intersections), V4 (1-px edge fan), V6 (label overlap) and V8 (selection / new-element accent) on both backends (`pnpm golden`, SSIM ≥ 0.98). V2 (orbit flicker) is automated as an edge-pixel popping metric: ≤ 1% of edge pixels change by more than 48/255 on a 0.1° orbit step; 0.02% measured on both backends. A literal 'mean ≤ 2/255' penalizes honest sub-pixel motion, and we measure 2.2/255. V3 (AO cost) is not automated.
 
 ## Tests
 
