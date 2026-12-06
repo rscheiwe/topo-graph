@@ -7,7 +7,7 @@ const { chromium } = require('playwright');
 const base = process.argv[2] ?? 'http://127.0.0.1:5173';
 const mode = process.argv[3] ?? '3d';
 const backend = process.argv[4] ?? 'auto';
-const outDir = process.env.OUT ?? '.';
+const outDir = process.env.OUT ?? (await import('node:os')).tmpdir();
 const browser = await chromium.launch({ channel: 'chrome', headless: !process.env.HEADED, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
 const errors = [];
