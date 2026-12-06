@@ -6,6 +6,7 @@ export default defineConfig({
     alias: [
       { find: /^@topo-graph\/core\/(.*)$/, replacement: r('./packages/core/src/$1/index.ts') },
       { find: /^@topo-graph\/core$/, replacement: r('./packages/core/src/index.ts') },
+      { find: /^@topo-graph\/layout-elk$/, replacement: r('./packages/layout-elk/src/index.ts') },
       { find: /^@topo-graph\/react$/, replacement: r('./packages/react/src/index.ts') },
     ],
   },
