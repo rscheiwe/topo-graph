@@ -1,2 +1,10 @@
 export * from './types';
 export * from './store';
+export { createGraphApi, type GraphApi } from './api';
+export { mount, type MountResult } from './mount';
+export { GraphView, createBackend, type GraphViewOptions, type GraphViewEvents } from './view';
+export { Camera, type CameraMatrices } from './camera/camera';
+export { mat4, vec3, type Mat4, type Vec3 } from './camera/math';
+export { QualityGovernor } from './quality/governor';
+export type { RenderBackend, FrameInput, FrameStats } from './render/backend';
+export { defaultSettings, applyStyle, packColor, parseColor, PALETTE, QUALITY_PRESETS, type RenderSettings } from './render/settings';

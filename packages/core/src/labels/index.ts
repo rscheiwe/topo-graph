@@ -1,2 +1,2 @@
-// T26/T27 labels
-export {};
+export { LabelLayer } from './layer';
+export { CollisionGrid } from './collision';
