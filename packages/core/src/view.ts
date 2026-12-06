@@ -47,6 +47,8 @@ export interface GraphViewOptions {
   onFallback?: (reason: string) => void;
   onError?: (err: Error) => void;
   pixelRatio?: number;
+  /** Render every frame even when nothing changed (benchmarks). */
+  continuous?: boolean;
 }
 
 export interface GraphViewEvents extends Record<string, unknown> {
@@ -242,7 +244,7 @@ export class GraphView {
     if (changed && dirty.nodes.position) this.updateSceneBox(false);
 
     const animating = this.newSlots.length > 0;
-    if (!(this.dirtyFrame || camMoving || changed || layoutHot || animating || this.edit.active || this.labels?.animating)) {
+    if (!(this.opts.continuous || this.dirtyFrame || camMoving || changed || layoutHot || animating || this.edit.active || this.labels?.animating)) {
       this.events.emit('frame', { dt, frameMs: 0 });
       return;
     }
@@ -250,7 +252,7 @@ export class GraphView {
     const m = this.camera.matrices(this.sceneBox.radius + vecLen(this.sceneBox.min, this.sceneBox.max));
     const input: FrameInput = {
       matrices: m,
-      settings: this.governor.apply(this.settings),
+      settings: this.effectiveSettings(),
       timeSec: (t0 - this.startTime) / 1000,
       sceneRadius: this.sceneBox.radius,
       preview: this.preview,
@@ -267,6 +269,13 @@ export class GraphView {
     const frameMs = now() - t0;
     this.governor.sample(this.backend.stats.gpuMs ?? frameMs, dt);
     this.events.emit('frame', { dt, frameMs });
+  }
+
+  /** Governor-adjusted settings; bloom only runs when something is emphasized. */
+  private effectiveSettings(): RenderSettings {
+    const s = this.governor.apply(this.settings);
+    const emphasis = this.selectedNodes.size > 0 || this.hovered.kind !== 'none' || this.newSlots.length > 0 || this.edit.active;
+    return emphasis ? s : { ...s, bloom: 0 };
   }
 
   private ensureBirth() {

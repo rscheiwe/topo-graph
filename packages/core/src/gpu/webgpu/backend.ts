@@ -89,6 +89,7 @@ export class WebGPUBackend implements RenderBackend {
   private argsInit = new Uint32Array([4, 0, 0, 0, 4, 0, 0, 0, (EDGE_SEGS + 1) * 2, 0, 0, 0, 3, 0, 0, 0]);
   private packer = new Packer();
 
+  private anyCurved = false;
   private nodeHW = 0;
   private edgeHW = 0;
   private bufGen = 0;
@@ -104,6 +105,8 @@ export class WebGPUBackend implements RenderBackend {
     nodes: GPURenderPipeline;
     sprites: GPURenderPipeline;
     edges: GPURenderPipeline;
+    edgesStraight: GPURenderPipeline;
+    edgesDense: GPURenderPipeline;
     arrows: GPURenderPipeline;
     ssao: GPURenderPipeline;
     composite: GPURenderPipeline;
@@ -172,8 +175,8 @@ export class WebGPUBackend implements RenderBackend {
     this.pickBuf = d.createBuffer({ label: 'pick', size: 256 * 9, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     if (d.features.has('timestamp-query')) {
       this.timestamp = {
-        set: d.createQuerySet({ type: 'timestamp', count: 2 }),
-        resolve: d.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }),
+        set: d.createQuerySet({ type: 'timestamp', count: 10 }),
+        resolve: d.createBuffer({ size: 80, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }),
         read: [],
       };
     }
@@ -206,6 +209,16 @@ export class WebGPUBackend implements RenderBackend {
       { format: REVEAL_FMT, blend: { color: { srcFactor: 'zero', dstFactor: 'one-minus-src' }, alpha: { srcFactor: 'zero', dstFactor: 'one-minus-src' } } },
       { format: ID_FMT },
     ];
+    const oitNoId: GPUColorTargetState[] = [oitTargets[0], oitTargets[1], { format: ID_FMT, writeMask: 0 }];
+    const edgeVariant = (segs: number, fringe: number, targets: GPUColorTargetState[]) =>
+      d.createRenderPipelineAsync({
+        layout: 'auto',
+        vertex: { module: edges, entryPoint: 'vs', constants: { SEGS: segs, FRINGE: fringe } },
+        fragment: { module: edges, entryPoint: 'fsOit', targets, constants: { FRINGE: fringe } },
+        primitive: { topology: 'triangle-strip' },
+        depthStencil: { format: DEPTH_FMT, depthWriteEnabled: false, depthCompare: 'less' },
+      });
+    const [edgesStraight, edgesDense] = await Promise.all([edgeVariant(1, 1, oitTargets), edgeVariant(1, 0.6, oitNoId)]);
     const [cullNodes, cullEdges, finalize, lassoP, nodesP, spritesP, edgesP, arrowsP, ssaoP, compP] = await Promise.all([
       d.createComputePipelineAsync({ layout: 'auto', compute: { module: cull, entryPoint: 'cullNodes' } }),
       d.createComputePipelineAsync({ layout: 'auto', compute: { module: cull, entryPoint: 'cullEdges' } }),
@@ -227,7 +240,7 @@ export class WebGPUBackend implements RenderBackend {
       }),
       d.createRenderPipelineAsync({
         layout: 'auto',
-        vertex: { module: edges, entryPoint: 'vs' },
+        vertex: { module: edges, entryPoint: 'vs', constants: { SEGS: EDGE_SEGS } },
         fragment: { module: edges, entryPoint: 'fsOit', targets: oitTargets },
         primitive: { topology: 'triangle-strip' },
         depthStencil: { format: DEPTH_FMT, depthWriteEnabled: false, depthCompare: 'less' },
@@ -252,7 +265,7 @@ export class WebGPUBackend implements RenderBackend {
         primitive: { topology: 'triangle-list' },
       }),
     ]);
-    this.pl = { cullNodes, cullEdges, finalize, nodes: nodesP, sprites: spritesP, edges: edgesP, arrows: arrowsP, ssao: ssaoP, composite: compP, lasso: lassoP };
+    this.pl = { cullNodes, cullEdges, finalize, nodes: nodesP, sprites: spritesP, edges: edgesP, edgesStraight, edgesDense, arrows: arrowsP, ssao: ssaoP, composite: compP, lasso: lassoP };
   }
 
   /* ------------------------------------------------------------- buffers */
@@ -338,6 +351,7 @@ export class WebGPUBackend implements RenderBackend {
         u[k] = E.color[i];
         f[k + 1] = E.width[i];
         f[k + 2] = E.curvature[i];
+        if (E.curvature[i] !== 0) this.anyCurved = true;
         u[k + 3] = E.flags[i];
       }
       this.device.queue.writeBuffer(this.eattr.buffer, s * 16, buf, 0, (e - s) * 16);
@@ -426,6 +440,8 @@ export class WebGPUBackend implements RenderBackend {
       sprites: mk(this.pl.sprites, { 0: pos, 1: nattr, 2: B(this.visSprites.buffer), 3: ovr }),
       // edges module: 0 pos, 1 nattr, 2 eends, 3 eattr, 4 vis, 5 ovr
       edges: mk(this.pl.edges, { 0: pos, 1: nattr, 2: eends, 3: eattr, 4: B(this.visEdges.buffer), 5: ovr }),
+      edgesStraight: mk(this.pl.edgesStraight, { 0: pos, 1: nattr, 2: eends, 3: eattr, 4: B(this.visEdges.buffer), 5: ovr }),
+      edgesDense: mk(this.pl.edgesDense, { 0: pos, 1: nattr, 2: eends, 3: eattr, 4: B(this.visEdges.buffer), 5: ovr }),
       arrows: mk(this.pl.arrows, { 0: pos, 1: nattr, 2: eends, 3: eattr, 4: B(this.visEdges.buffer), 5: ovr }),
       ssao: mk(this.pl.ssao, { 0: t.normal.createView() }),
       composite: mk(this.pl.composite, { 0: t.color.createView(), 1: t.accum.createView(), 2: t.reveal.createView(), 3: t.ao.createView(), 4: t.id.createView(), 5: t.normal.createView() }),
@@ -500,6 +516,11 @@ export class WebGPUBackend implements RenderBackend {
     }
   }
 
+  private tw(i: number) {
+    const ts = this.timestamp;
+    return ts ? { timestampWrites: { querySet: ts.set, beginningOfPassWriteIndex: i * 2, endOfPassWriteIndex: i * 2 + 1 } } : {};
+  }
+
   /* ---------------------------------------------------------------- frame */
 
   render(f: FrameInput, target?: GPUTexture) {
@@ -513,6 +534,10 @@ export class WebGPUBackend implements RenderBackend {
     this.writeUniforms(f);
     const d = this.device;
     const t = this.targets;
+    const curved = f.settings.edgeCurve !== 0 || this.anyCurved;
+    const dense = this.stats.visibleEdges > 400_000;
+    const edgeKey = curved ? 'edges' : dense ? 'edgesDense' : 'edgesStraight';
+    this.argsInit[8] = curved ? (EDGE_SEGS + 1) * 2 : 4;
     this.device.queue.writeBuffer(this.args, 0, this.argsInit);
     const enc = d.createCommandEncoder({ label: 'frame' });
 
@@ -522,7 +547,7 @@ export class WebGPUBackend implements RenderBackend {
     // 3. cull + LOD
     {
       const ts = this.timestamp;
-      const pass = enc.beginComputePass(ts ? { timestampWrites: { querySet: ts.set, beginningOfPassWriteIndex: 0 } } : {});
+      const pass = enc.beginComputePass(this.tw(0));
       const dispatch = (n: number) => {
         const groups = Math.ceil(n / 256);
         const x = Math.min(groups, 65535);
@@ -551,6 +576,7 @@ export class WebGPUBackend implements RenderBackend {
           { view: t.id.createView(), clearValue: [PICK_NONE, 0, 0, 0], loadOp: 'clear', storeOp: 'store' },
         ],
         depthStencilAttachment: { view: t.depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        ...this.tw(1),
       });
       pass.setPipeline(this.pl.nodes);
       pass.setBindGroup(0, this.bg.nodes[0]);
@@ -572,10 +598,11 @@ export class WebGPUBackend implements RenderBackend {
           { view: t.id.createView(), loadOp: 'load', storeOp: 'store' },
         ],
         depthStencilAttachment: { view: t.depth.createView(), depthLoadOp: 'load', depthStoreOp: 'store' },
+        ...this.tw(2),
       });
-      pass.setPipeline(this.pl.edges);
-      pass.setBindGroup(0, this.bg.edges[0]);
-      pass.setBindGroup(1, this.bg.edges[1]);
+      pass.setPipeline(this.pl[edgeKey]);
+      pass.setBindGroup(0, this.bg[edgeKey][0]);
+      pass.setBindGroup(1, this.bg[edgeKey][1]);
       pass.drawIndirect(this.args, 32);
       if (f.settings.arrows) {
         pass.setPipeline(this.pl.arrows);
@@ -588,7 +615,7 @@ export class WebGPUBackend implements RenderBackend {
 
     // 6. SSAO (half res)
     if (f.settings.ao) {
-      const pass = enc.beginRenderPass({ colorAttachments: [{ view: t.ao.createView(), clearValue: [1, 1, 1, 1], loadOp: 'clear', storeOp: 'store' }] });
+      const pass = enc.beginRenderPass({ colorAttachments: [{ view: t.ao.createView(), clearValue: [1, 1, 1, 1], loadOp: 'clear', storeOp: 'store' }], ...this.tw(3) });
       pass.setPipeline(this.pl.ssao);
       pass.setBindGroup(0, this.bg.ssao[0]);
       pass.setBindGroup(1, this.bg.ssao[1]);
@@ -599,10 +626,9 @@ export class WebGPUBackend implements RenderBackend {
     // 7. composite + tone map
     {
       const out = target ?? this.ctx.getCurrentTexture();
-      const ts = this.timestamp;
       const pass = enc.beginRenderPass({
         colorAttachments: [{ view: out.createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'store' }],
-        ...(ts ? { timestampWrites: { querySet: ts.set, endOfPassWriteIndex: 1 } } : {}),
+        ...this.tw(4),
       });
       pass.setPipeline(this.pl.composite);
       pass.setBindGroup(0, this.bg.composite[0]);
@@ -614,11 +640,11 @@ export class WebGPUBackend implements RenderBackend {
     // stats readback (visible counts + GPU time), non-blocking, at most one in flight
     let statBuf: GPUBuffer | null = null;
     if (this.argsReadback.length === 0) {
-      statBuf = d.createBuffer({ size: 64 + 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      statBuf = d.createBuffer({ size: 64 + 80, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
       enc.copyBufferToBuffer(this.args, 0, statBuf, 0, 64);
       if (this.timestamp) {
-        enc.resolveQuerySet(this.timestamp.set, 0, 2, this.timestamp.resolve, 0);
-        enc.copyBufferToBuffer(this.timestamp.resolve, 0, statBuf, 64, 16);
+        enc.resolveQuerySet(this.timestamp.set, 0, 10, this.timestamp.resolve, 0);
+        enc.copyBufferToBuffer(this.timestamp.resolve, 0, statBuf, 64, 80);
       }
       this.argsReadback.push(statBuf);
     }
@@ -631,9 +657,15 @@ export class WebGPUBackend implements RenderBackend {
           this.stats.visibleNodes = a[1] + a[5];
           this.stats.visibleEdges = a[9];
           if (this.timestamp) {
-            const ts = new BigUint64Array(sb.getMappedRange(64, 16));
-            const ns = Number(ts[1] - ts[0]);
-            if (ns > 0 && ns < 1e9) this.stats.gpuMs = ns / 1e6;
+            const ts = new BigUint64Array(sb.getMappedRange(64, 80));
+            const names = ['cull', 'nodes', 'edges', 'ssao', 'composite'];
+            let total = 0;
+            for (let i = 0; i < 5; i++) {
+              const ns = ts[i * 2 + 1] > ts[i * 2] ? Number(ts[i * 2 + 1] - ts[i * 2]) : 0;
+              this.stats.passMs[names[i]] = ns / 1e6;
+              total += ns;
+            }
+            if (total > 0 && total < 1e10) this.stats.gpuMs = total / 1e6;
           }
           sb.unmap();
           sb.destroy();

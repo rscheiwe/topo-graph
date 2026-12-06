@@ -24,6 +24,7 @@ async function load() {
     edgeStyle: { opacity: 0.22, widthPx: 1, arrows: 'never' },
     highlight: { onHover: 'neighbors', hops: 1, dimOthers: 0.18 },
     editing: { connectModifier: 'alt' },
+    continuous: params.has('continuous'),
   };
   current = await mount($('app'), store, opts);
   const t3 = performance.now();

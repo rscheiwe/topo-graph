@@ -163,7 +163,7 @@ export class LabelLayer {
     const scale = this.view.settings.sizeScale;
     const wpp = cam.worldPerPixel();
     const next = new Set<number>();
-    const tryPlace = (slot: number, important: boolean, minRadiusPx: number) => {
+    const tryPlace = (slot: number, important: boolean, minRadiusPx: number, force = false) => {
       if (next.has(slot)) return;
       if (F[slot] & (NodeFlag.DEAD | NodeFlag.HIDDEN)) return;
       const pr = cam.project([P[slot * 4], P[slot * 4 + 1], P[slot * 4 + 2]], m);
@@ -174,7 +174,7 @@ export class LabelLayer {
       if (!text) return;
       const w = this.measure(ctx, text) + 6;
       const x = pr[0] - w / 2, y = pr[1] - rpx - h / 2 - 4;
-      if (!grid.insert(x, y, w, h) && !important) return;
+      if (!grid.insert(x, y, w, h) && !force) return;
       next.add(slot);
       const ex = this.placed.get(slot);
       if (ex) {
@@ -187,7 +187,7 @@ export class LabelLayer {
     };
     // important first: hovered, selected (cap), pinned/new
     const v = this.view;
-    if (v.hovered.kind === 'node') tryPlace(v.hovered.slot, true, 0);
+    if (v.hovered.kind === 'node') tryPlace(v.hovered.slot, true, 0, true);
     let c = 0;
     for (const s of v.selectedNodes) {
       if (c++ > 500) break;

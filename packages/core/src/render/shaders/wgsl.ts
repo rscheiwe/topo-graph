@@ -82,59 +82,87 @@ fn nodePos(i: u32) -> vec3f {
 }
 
 // args layout: [0..3] nodes {vtx, inst, first, firstInst}, [4..7] sprites, [8..11] edges, [12..15] arrows
-@compute @workgroup_size(256)
-fn cullNodes(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
-  let i = gid.x + gid.y * nwg.x * 256u;
-  if (i >= u.counts.x) { return; }
+// Visible lists are compacted with workgroup-local counters + one global atomic per workgroup.
+var<workgroup> wgN: atomic<u32>;
+var<workgroup> wgS: atomic<u32>;
+var<workgroup> baseN: u32;
+var<workgroup> baseS: u32;
+
+fn classifyNode(i: u32) -> u32 {
+  // 0 = culled, 1 = impostor, 2 = sprite
+  if (i >= u.counts.x) { return 0u; }
   let f = nflagsOf(i);
-  if (!isAlive(f)) { return; }
+  if (!isAlive(f)) { return 0u; }
   let p = nodePos(i);
   let r = nsizeOf(i) * u.p0.x;
   let c = u.viewProj * vec4f(p, 1.0);
   let vc = u.view * vec4f(p, 1.0);
-  // projected radius in px
   var rpx: f32;
   if (isOrtho()) { rpx = r * u.proj[1][1] * 0.5 * u.viewport.y; }
   else {
-    if (-vc.z + r < 0.0) { return; } // behind camera
+    if (-vc.z + r < 0.0) { return 0u; }
     rpx = r * u.proj[1][1] * 0.5 * u.viewport.y / max(-vc.z, 1e-4);
   }
   let ndc = c.xy / max(c.w, 1e-6);
   let mx = rpx * 2.0 * u.viewport.z + 0.002;
   let my = rpx * 2.0 * u.viewport.w + 0.002;
-  if (c.w > 0.0 && (ndc.x < -1.0 - mx || ndc.x > 1.0 + mx || ndc.y < -1.0 - my || ndc.y > 1.0 + my)) { return; }
-  if (c.w > 0.0 && (c.z / c.w > 1.0)) { return; }
-  if (rpx < 1.5 && !emphasized(f)) {
-    let k = atomicAdd(&args[5], 1u);
-    visSprites[k] = i;
-  } else {
-    let k = atomicAdd(&args[1], 1u);
-    visNodes[k] = i;
-  }
+  if (c.w > 0.0 && (ndc.x < -1.0 - mx || ndc.x > 1.0 + mx || ndc.y < -1.0 - my || ndc.y > 1.0 + my)) { return 0u; }
+  if (c.w > 0.0 && (c.z / c.w > 1.0)) { return 0u; }
+  if (rpx < 1.5 && !emphasized(f)) { return 2u; }
+  return 1u;
 }
 
 @compute @workgroup_size(256)
-fn cullEdges(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
-  let e = gid.x + gid.y * nwg.x * 256u;
-  if (e >= u.counts.y) { return; }
+fn cullNodes(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_index) lid: u32, @builtin(num_workgroups) nwg: vec3u) {
+  let i = gid.x + gid.y * nwg.x * 256u;
+  if (lid == 0u) { atomicStore(&wgN, 0u); atomicStore(&wgS, 0u); }
+  workgroupBarrier();
+  let kind = classifyNode(i);
+  var local = 0u;
+  if (kind == 1u) { local = atomicAdd(&wgN, 1u); }
+  if (kind == 2u) { local = atomicAdd(&wgS, 1u); }
+  workgroupBarrier();
+  if (lid == 0u) {
+    baseN = atomicAdd(&args[1], atomicLoad(&wgN));
+    baseS = atomicAdd(&args[5], atomicLoad(&wgS));
+  }
+  workgroupBarrier();
+  if (kind == 1u) { visNodes[baseN + local] = i; }
+  if (kind == 2u) { visSprites[baseS + local] = i; }
+}
+
+fn edgeVisible(e: u32) -> bool {
+  if (e >= u.counts.y) { return false; }
   let f = eflagsOf(e);
-  if (!isAlive(f)) { return; }
+  if (!isAlive(f)) { return false; }
   let s = esrcOf(e); let d = edstOf(e);
-  if (!isAlive(nflagsOf(s)) || !isAlive(nflagsOf(d))) { return; }
+  if (!isAlive(nflagsOf(s)) || !isAlive(nflagsOf(d))) { return false; }
   let a = u.viewProj * vec4f(nodePos(s), 1.0);
   let b = u.viewProj * vec4f(nodePos(d), 1.0);
-  if (a.w <= 0.0 && b.w <= 0.0) { return; }
+  if (a.w <= 0.0 && b.w <= 0.0) { return false; }
   if (a.w > 0.0 && b.w > 0.0) {
     let na = a.xyz / a.w; let nb = b.xyz / b.w;
-    // trivially outside the same clip plane (with a generous margin for curvature)
     let lo = min(na, nb); let hi = max(na, nb);
     let m = 0.25 * max(hi.x - lo.x, hi.y - lo.y) * abs(u.p1.w) + 0.01;
-    if (hi.x < -1.0 - m || lo.x > 1.0 + m || hi.y < -1.0 - m || lo.y > 1.0 + m) { return; }
+    if (hi.x < -1.0 - m || lo.x > 1.0 + m || hi.y < -1.0 - m || lo.y > 1.0 + m) { return false; }
     let lenPx = length((nb.xy - na.xy) * 0.5 * u.viewport.xy);
-    if (lenPx < 0.35) { return; }
+    if (lenPx < 0.35) { return false; }
   }
-  let k = atomicAdd(&args[9], 1u);
-  visEdges[k] = e;
+  return true;
+}
+
+@compute @workgroup_size(256)
+fn cullEdges(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_index) lid: u32, @builtin(num_workgroups) nwg: vec3u) {
+  let e = gid.x + gid.y * nwg.x * 256u;
+  if (lid == 0u) { atomicStore(&wgN, 0u); }
+  workgroupBarrier();
+  let vis = edgeVisible(e);
+  var local = 0u;
+  if (vis) { local = atomicAdd(&wgN, 1u); }
+  workgroupBarrier();
+  if (lid == 0u) { baseN = atomicAdd(&args[9], atomicLoad(&wgN)); }
+  workgroupBarrier();
+  if (vis) { visEdges[baseN + local] = e; }
 }
 
 // arrows reuse the visible-edge list: copy its instance count after culling
@@ -337,7 +365,8 @@ fn ewidthOf(e: u32) -> f32 { return bitcast<f32>(eattr[e].y); }
 fn ecurvOf(e: u32) -> f32 { return bitcast<f32>(eattr[e].z); }
 fn eflagsOf(e: u32) -> u32 { return eattr[e].w; }
 
-const SEGS: u32 = 12u;
+override SEGS: u32 = 12u;
+override FRINGE: f32 = 1.0;
 
 struct EOut {
   @builtin(position) clip: vec4f,
@@ -423,14 +452,14 @@ fn edgeColor(e: u32) -> vec4f {
   let T = normalize(2.0 * omt * (ctrl - en.sa) + 2.0 * t * (en.sb - ctrl) + vec2f(1e-6, 0.0));
   let N = vec2f(-T.y, T.x);
   let wpx = ewidthOf(e) * u.p1.x;
-  let halfW = 0.5 * max(wpx, 1.0) + 1.0;
+  let halfW = 0.5 * max(wpx, 1.0) + FRINGE;
   let zw = mix(en.a.zw, en.b.zw, t);
   let sp = P + N * side * halfW;
   var z = zw.x;
   if (isOrtho()) { z = z + 2e-4 * zw.y; } // keep 2D edges under node discs
   o.clip = vec4f(sp * 2.0 * u.viewport.zw * zw.y, z, zw.y);
   o.dist = side * halfW;
-  o.halfCore = halfW - 1.0;
+  o.halfCore = halfW - FRINGE;
   var c = edgeColor(e);
   if ((u.counts.w & 4u) != 0u) {
     let ca = unpackColor(ncolorOf(esrcOf(e))).rgb; let cb = unpackColor(ncolorOf(edstOf(e))).rgb;
@@ -445,7 +474,7 @@ fn edgeColor(e: u32) -> vec4f {
 }
 
 fn coverage(in: EOut) -> f32 {
-  return clamp(in.halfCore + 0.5 - abs(in.dist), 0.0, 1.0);
+  return clamp((in.halfCore + FRINGE * 0.5 - abs(in.dist)) / FRINGE, 0.0, 1.0);
 }
 
 struct OitOut {
@@ -564,7 +593,7 @@ fn viewPosAt(px: vec2i) -> vec4f {
   return vec4f(xy, z, 1.0);
 }
 
-fn hash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(12.9898, 78.233))) * 43758.5453); }
+fn hash(p: vec2f) -> f32 { return fract(52.9829189 * fract(dot(floor(p), vec2f(0.06711056, 0.00583715)))); }
 
 @fragment fn fsSsao(in: FsOut) -> @location(0) vec4f {
   let full = vec2f(textureDimensions(normalTex));
@@ -576,8 +605,8 @@ fn hash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(12.9898, 78.233))) * 43
   // projected radius in px
   var rpx = radius * u.proj[1][1] * 0.5 * full.y;
   if (!isOrtho()) { rpx = rpx / max(-P.z, 1e-3); }
-  rpx = clamp(rpx, 2.0, 80.0);
-  let N = 12;
+  rpx = clamp(rpx, 2.0, 40.0);
+  let N = 8;
   var occ = 0.0;
   let rot = hash(in.uv * full) * 6.2831853;
   for (var i = 0; i < N; i++) {
@@ -655,8 +684,8 @@ fn isNode(id: u32) -> bool { return id != PICK_NONE && (id & PICK_EDGE_BIT) == 0
     let aoDims = vec2i(textureDimensions(aoTex));
     let ap = px / 2;
     var s = 0.0; var wsum = 0.0;
-    for (var dy = -1; dy <= 1; dy++) {
-      for (var dx = -1; dx <= 1; dx++) {
+    for (var dy = 0; dy <= 1; dy++) {
+      for (var dx = 0; dx <= 1; dx++) {
         let q = clamp(ap + vec2i(dx, dy), vec2i(0), aoDims - 1);
         let qd = textureLoad(normalTex, clamp(q * 2, vec2i(0), dims - 1), 0).w;
         let w = exp(-abs(qd - nd.w) / max(nd.w * 0.02, 1e-4));
