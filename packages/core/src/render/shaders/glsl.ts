@@ -82,7 +82,8 @@ void main() {
   vec3 oc = ro - vCenter;
   float b = dot(oc, rd);
   float h = b * b - (dot(oc, oc) - vRadius * vRadius);
-  float cov = clamp(h / max(fwidth(h), 1e-12) + 0.5, 0.0, 1.0);
+  float edgePx = h / max(fwidth(h), 1e-12);
+  float cov = clamp(edgePx + 0.5, 0.0, 1.0);
   if (cov <= 0.0) discard;
   h = max(h, 0.0);
   vec3 hit = ro + (-b - sqrt(h)) * rd;
@@ -106,6 +107,7 @@ void main() {
   if ((f & (F_HOVERED | F_SNAP)) != 0u) L = L * 1.25 + uAccent.rgb * rim * 1.2;
   if (vFresh > 0.0) L = mix(L, uAccent.rgb * 1.6, vFresh * 0.6);
   if ((hlActive() && !emphasized(f)) || (f & F_DIMMED) != 0u) L = mix(uBg.rgb, L, uP1.z);
+  if (uP2.w > 0.5) L *= 1.0 - 0.55 * (1.0 - smoothstep(0.5, 2.0, edgePx));
   vec4 clip = uProj * vec4(hit, 1.0);
   gl_FragDepth = (clip.z / clip.w) * 0.5 + 0.5;
   oColor = vec4(L * cov, cov);
@@ -203,7 +205,7 @@ void main() {
   ivec2 px = clamp(ivec2(vUv * vec2(dims)), ivec2(0), dims - 1);
   vec4 col = texelFetch(uColor, px, 0);
   vec3 c = col.rgb + uBg.rgb * (1.0 - col.a);
-  if (uOpts.x > 0.5) {
+  if (false) {
     uint id = texelFetch(uId, px, 0).r;
     float myD = texelFetch(uNormal, px, 0).w;
     float edge = 0.0;

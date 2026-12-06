@@ -73,6 +73,7 @@ const [init, opts, setup] = scenes[scene]();
 const store = createGraphStore(init);
 mount(document.getElementById('app')!, store, { ...opts, backend, pixelRatio: 1, background: '#0e0f13' }).then(({ api }) => {
   setup(api);
+  (window as any).__tg_api = api;
   // let pop-in animations finish, then signal readiness
   setTimeout(() => ((window as any).__ready = true), 700);
 });

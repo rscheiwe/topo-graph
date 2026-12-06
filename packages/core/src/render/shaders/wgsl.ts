@@ -306,13 +306,19 @@ fn shade(id: u32, n: vec3f, v: vec3f, fresh: f32) -> vec3f {
   var h = b * b - cc;
   // analytic silhouette AA: distance (px) from the silhouette using the derivative of h
   let w = fwidth(h);
-  let cov = clamp(h / max(w, 1e-12) + 0.5, 0.0, 1.0);
+  let edgePx = h / max(w, 1e-12);
+  let cov = clamp(edgePx + 0.5, 0.0, 1.0);
   if (cov <= 0.0) { discard; }
   h = max(h, 0.0);
   let hit = ro + (-b - sqrt(h)) * rd;
   let n = normalize(hit - in.center);
   let v = -rd;
-  let L = shade(in.nodeId, n, v, in.fresh);
+  var L = shade(in.nodeId, n, v, in.fresh);
+  // analytic, anti-aliased silhouette outline (QuteMol-style edge cueing without pixel popping)
+  if (u.p4.y > 0.5) {
+    let ow = max(u.p2.z, 1.0);
+    L *= 1.0 - u.p2.w * (1.0 - smoothstep(ow * 0.5, ow + 1.0, edgePx));
+  }
   let clip = u.proj * vec4f(hit, 1.0);
   var o: FOut;
   o.color = vec4f(L * cov, cov);
@@ -709,8 +715,8 @@ fn isNode(id: u32) -> bool { return id != PICK_NONE && (id & PICK_EDGE_BIT) == 0
     opaque = mix(opaque, opaque * ao, col.a);
   }
 
-  // depth- and id-aware outlines (QuteMol edge cueing)
-  if (u.p4.y > 0.5) {
+  // (outlines are drawn analytically in the node shader; the id-based pass aliased under motion)
+  if (false) {
     var edge = 0.0;
     let ow = i32(max(u.p2.z, 1.0));
     let offs = array<vec2i, 4>(vec2i(ow, 0), vec2i(-ow, 0), vec2i(0, ow), vec2i(0, -ow));

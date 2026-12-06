@@ -286,7 +286,7 @@ export class WebGL2Backend implements RenderBackend {
     const acc = s.accent.map(srgbToLinear), bg = s.background.map(srgbToLinear);
     gl.uniform4f(L('uAccent'), acc[0], acc[1], acc[2], s.newDuration);
     gl.uniform4f(L('uBg'), bg[0], bg[1], bg[2], 1);
-    gl.uniform4f(L('uP2'), 0.55, 0.38, s.rim, 0);
+    gl.uniform4f(L('uP2'), 0.55, 0.38, s.rim, s.outline ? 1 : 0);
     gl.uniform1i(L('uTexW'), TEX_W);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.posTex);
