@@ -1,5 +1,6 @@
 import { NodeFlag, type CameraState, type EdgeId, type GraphStore, type IdList, type NodeId, type RenderMode } from './types';
 import type { GraphView } from './view';
+import { exportSVG } from './export/svg';
 
 export interface GraphApi {
   readonly store: GraphStore | null;
@@ -27,6 +28,8 @@ export interface GraphApi {
     set(s: Partial<CameraState>, duration?: number): void;
   };
   screenshot(opts?: { scale?: number }): Promise<Blob | null>;
+  /** SVG of the selected subgraph (2D/3D projected), capped at 10k elements. */
+  exportSVG(opts?: { selectionOnly?: boolean; maxElements?: number }): string;
   /** Internal: bind to a view (done by GraphCanvas / mount). */
   _bind(view: GraphView | null): void;
 }
@@ -117,6 +120,7 @@ export function createGraphApi(view?: GraphView | null): GraphApi {
       set: (s, duration = 0) => need().camera.animateTo(s, duration),
     },
     screenshot: (o) => need().screenshot(o?.scale ?? 1),
+    exportSVG: (o) => exportSVG(need(), o),
   };
   return api;
 }

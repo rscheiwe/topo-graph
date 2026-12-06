@@ -8,3 +8,6 @@ export { mat4, vec3, type Mat4, type Vec3 } from './camera/math';
 export { QualityGovernor } from './quality/governor';
 export type { RenderBackend, FrameInput, FrameStats } from './render/backend';
 export { defaultSettings, applyStyle, packColor, parseColor, PALETTE, QUALITY_PRESETS, type RenderSettings } from './render/settings';
+export { graphStoreFromArrow, type ArrowLikeTable, type ArrowMapping } from './arrow';
+export { exportSVG } from './export/svg';
+export { defineGraphCanvasElement } from './element';
