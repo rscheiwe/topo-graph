@@ -1,0 +1,30 @@
+{
+  "name": "topo-graph",
+  "version": "0.1.0",
+  "description": "Million-scale 2D/3D graph rendering and editing on WebGPU with WebGL2 fallback",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rscheiwe/topo-graph.git"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "peerDependencies": {
+    "react": ">=18",
+    "react-dom": ">=18"
+  },
+  "gitHead": "98b505a8cfa158308ce85f811b80f6e0c8d7e11f"
+}
