@@ -367,6 +367,12 @@ export interface LabelOptions {
   priority?: 'size' | 'degree' | string;
   font?: string;
   sizePx?: number;
+  /** Label text colour (any CSS colour). Default suits a dark background. */
+  color?: string;
+  /** Outline drawn behind the text so it reads over edges; usually the background colour. */
+  halo?: string;
+  /** Text colour of important (hovered, selected, highlighted) labels. */
+  importantColor?: string;
 }
 
 export interface EditingOptions {

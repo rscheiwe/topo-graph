@@ -196,20 +196,25 @@ importers:
         version: 5.60.2(@typescript-eslint/types@8.74.0)
 
   packages/topo-graph:
-    dependencies:
+    devDependencies:
       '@topo-graph/core':
         specifier: workspace:*
         version: link:../core
       '@topo-graph/react':
         specifier: workspace:*
         version: link:../react
-    devDependencies:
       '@types/react':
         specifier: ^18.3.0
         version: 18.3.32
+      '@types/react-dom':
+        specifier: ^18.3.0
+        version: 18.3.7(@types/react@18.3.32)
       react:
         specifier: ^18.3.1
         version: 18.3.1
+      react-dom:
+        specifier: ^18.3.1
+        version: 18.3.1(react@18.3.1)
 
   packages/vue:
     dependencies:

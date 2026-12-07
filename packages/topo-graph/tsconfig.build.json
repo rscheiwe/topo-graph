@@ -1,0 +1,27 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "jsx": "react-jsx",
+    "paths": {
+      "@topo-graph/core": [
+        "../core/src/index.ts"
+      ],
+      "@topo-graph/react": [
+        "../react/src/index.ts"
+      ],
+      "@topo-graph/core/*": [
+        "../core/src/*/index.ts"
+      ]
+    }
+  },
+  "include": [
+    "src",
+    "../core/src",
+    "../react/src"
+  ],
+  "exclude": [
+    "../**/*.test.ts",
+    "../**/*.test.tsx"
+  ]
+}

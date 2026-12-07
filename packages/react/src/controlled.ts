@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { createGraphStore, parseColor, type GraphStore, type NodeId, type EdgeId } from '@topo-graph/core';
+import { createGraphStore, parseColor, type Command, type GraphStore, type NodeId, type EdgeId } from '@topo-graph/core';
 
 /** React Flow-shaped objects for small graphs (< ~10k nodes). */
 export interface FlowNode<D = unknown> {
@@ -78,7 +78,92 @@ export function addEdge(c: Connection | FlowEdge, edges: FlowEdge[]): FlowEdge[]
   return [...edges, { ...c, id }];
 }
 
+// the store's default for edges added without a color (packed ABGR)
+const DEFAULT_EDGE_COLOR = 0xffaa8866;
+
 const pos3 = (n: FlowNode) => [n.position.x, n.position.y, n.position.z ?? 0] as const;
+
+/**
+ * The store commands that bring `store` from the previous props (`pn`, `pe`) to `nodes`/`edges`:
+ * adds, removes, moves, and style changes (color, size, label; edge color, width) on ids whose
+ * object was replaced. Exported for tests.
+ */
+export function controlledCommands(
+  store: GraphStore,
+  pn: Map<string, FlowNode>,
+  pe: Map<string, FlowEdge>,
+  nodes: FlowNode[],
+  edges: FlowEdge[],
+): Command[] {
+  const nextN = new Map(nodes.map((n) => [n.id, n]));
+  const nextE = new Map(edges.map((e) => [e.id, e]));
+  const addN = nodes.filter((n) => !pn.has(n.id) && store.slotOf(n.id) < 0);
+  const remN = [...pn.keys()].filter((id) => !nextN.has(id) && store.slotOf(id) >= 0);
+  // A move is a change of the position prop (React Flow semantics). A new object with the same
+  // position (a recolor) leaves the node where the layout or the user put it.
+  const moved = nodes.filter((n) => {
+    const o = pn.get(n.id);
+    if (!o || o === n) return false;
+    const [ox, oy, oz] = pos3(o), [nx, ny, nz] = pos3(n);
+    if (ox === nx && oy === ny && oz === nz) return false;
+    const s = store.slotOf(n.id);
+    if (s < 0) return false;
+    const P = store.nodes.position;
+    const [x, y, z] = pos3(n);
+    return P[s * 4] !== x || P[s * 4 + 1] !== y || P[s * 4 + 2] !== z;
+  });
+  // existing ids handed a new object: push changed style columns (theme switches, recolors)
+  const nodeAttr = (col: 'color' | 'size' | 'label') => {
+    const ids: string[] = [], values: unknown[] = [];
+    for (const n of nodes) {
+      const o = pn.get(n.id);
+      if (!o || o === n || store.slotOf(n.id) < 0) continue;
+      const a = col === 'label' ? o.data?.label : o[col], b = col === 'label' ? n.data?.label : n[col];
+      if (a === b) continue;
+      ids.push(n.id);
+      values.push(col === 'color' ? parseColor(n.color ?? '#4C9AFF') : col === 'size' ? (n.size ?? 1) : (n.data?.label ?? n.id));
+    }
+    return ids.length ? [{ type: 'setAttrs' as const, target: 'node' as const, column: col, ids, values }] : [];
+  };
+  const edgeAttr = (col: 'color' | 'width') => {
+    const ids: string[] = [], values: number[] = [];
+    for (const e of edges) {
+      const o = pe.get(e.id);
+      if (!o || o === e || o[col] === e[col] || e[col] === undefined || store.edgeSlotOf(e.id) < 0) continue;
+      ids.push(e.id);
+      values.push(col === 'color' ? parseColor(e.color!) : e.width!);
+    }
+    return ids.length ? [{ type: 'setAttrs' as const, target: 'edge' as const, column: col, ids, values }] : [];
+  };
+  const addE = edges.filter((e) => !pe.has(e.id) && store.edgeSlotOf(e.id) < 0);
+  const remE = [...pe.keys()].filter((id) => !nextE.has(id) && store.edgeSlotOf(id) >= 0);
+  const cmds: Command[] = [];
+  if (remE.length || remN.length) cmds.push({ type: 'remove', nodeIds: remN, edgeIds: remE });
+  if (addN.length)
+    cmds.push({
+      type: 'addNodes',
+      ids: addN.map((n) => n.id),
+      position: Float32Array.from(addN.flatMap((n) => pos3(n))),
+      color: Uint32Array.from(addN.map((n) => parseColor(n.color ?? '#4C9AFF'))),
+      size: Float32Array.from(addN.map((n) => n.size ?? 1)),
+      attrs: { label: addN.map((n) => n.data?.label ?? n.id) },
+    });
+  if (moved.length) cmds.push({ type: 'move', ids: moved.map((n) => n.id), positions: Float32Array.from(moved.flatMap((n) => pos3(n))) });
+  if (addE.length)
+    cmds.push({
+      type: 'addEdges',
+      ids: addE.map((e) => e.id),
+      source: addE.map((e) => e.source),
+      target: addE.map((e) => e.target),
+      directed: addE.some((e) => e.directed),
+      ...(addE.some((e) => e.color !== undefined) && {
+        color: Uint32Array.from(addE.map((e) => (e.color !== undefined ? parseColor(e.color) : DEFAULT_EDGE_COLOR))),
+      }),
+      ...(addE.some((e) => e.width !== undefined) && { width: Float32Array.from(addE.map((e) => e.width ?? 1)) }),
+    });
+  cmds.push(...nodeAttr('color'), ...nodeAttr('size'), ...nodeAttr('label'), ...edgeAttr('color'), ...edgeAttr('width'));
+  return cmds;
+}
 
 /**
  * Controlled mode: diffs `nodes`/`edges` props into an internal store (by id and by reference),
@@ -105,39 +190,7 @@ export function useControlledStore(p: ControlledProps): GraphStore | undefined {
     const nextE = new Map(edges.map((e) => [e.id, e]));
     applying.current = true;
     try {
-      const addN = nodes.filter((n) => !pn.has(n.id) && store.slotOf(n.id) < 0);
-      const remN = [...pn.keys()].filter((id) => !nextN.has(id) && store.slotOf(id) >= 0);
-      const moved = nodes.filter((n) => {
-        const o = pn.get(n.id);
-        if (!o || o === n) return false;
-        const s = store.slotOf(n.id);
-        if (s < 0) return false;
-        const P = store.nodes.position;
-        const [x, y, z] = pos3(n);
-        return P[s * 4] !== x || P[s * 4 + 1] !== y || P[s * 4 + 2] !== z;
-      });
-      const addE = edges.filter((e) => !pe.has(e.id) && store.edgeSlotOf(e.id) < 0);
-      const remE = [...pe.keys()].filter((id) => !nextE.has(id) && store.edgeSlotOf(id) >= 0);
-      const cmds: Parameters<GraphStore['apply']>[0] = [];
-      if (remE.length || remN.length) cmds.push({ type: 'remove', nodeIds: remN, edgeIds: remE });
-      if (addN.length)
-        cmds.push({
-          type: 'addNodes',
-          ids: addN.map((n) => n.id),
-          position: Float32Array.from(addN.flatMap((n) => pos3(n))),
-          color: Uint32Array.from(addN.map((n) => parseColor(n.color ?? '#4C9AFF'))),
-          size: Float32Array.from(addN.map((n) => n.size ?? 1)),
-          attrs: { label: addN.map((n) => n.data?.label ?? n.id) },
-        });
-      if (moved.length) cmds.push({ type: 'move', ids: moved.map((n) => n.id), positions: Float32Array.from(moved.flatMap((n) => pos3(n))) });
-      if (addE.length)
-        cmds.push({
-          type: 'addEdges',
-          ids: addE.map((e) => e.id),
-          source: addE.map((e) => e.source),
-          target: addE.map((e) => e.target),
-          directed: addE.some((e) => e.directed),
-        });
+      const cmds = controlledCommands(store, pn, pe, nodes, edges);
       if (cmds.length) {
         store.apply(cmds);
         // prop-driven changes are not user edits: keep them out of undo history

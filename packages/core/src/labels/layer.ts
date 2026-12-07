@@ -42,7 +42,15 @@ export class LabelLayer {
     private view: GraphView,
     o: LabelOptions,
   ) {
-    this.opts = { maxVisible: 2000, font: '500 12px system-ui, -apple-system, Segoe UI, Roboto, sans-serif', sizePx: 12, ...o };
+    this.opts = {
+      maxVisible: 2000,
+      font: '500 12px system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+      sizePx: 12,
+      color: 'rgba(235,238,245,0.95)',
+      halo: 'rgba(10,12,16,0.85)',
+      importantColor: '#ffd9a8',
+      ...o,
+    };
   }
 
   setOptions(o: LabelOptions) {
@@ -162,9 +170,9 @@ export class LabelLayer {
       ctx.globalAlpha = p.alpha * (dimmed ? 0.25 : 1);
       ctx.font = important ? this.opts.font.replace(/^\d+ /, '600 ') : this.opts.font;
       ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(10,12,16,0.85)';
+      ctx.strokeStyle = this.opts.halo;
       ctx.strokeText(p.text, p.x, p.y + p.h / 2);
-      ctx.fillStyle = important ? '#ffd9a8' : 'rgba(235,238,245,0.95)';
+      ctx.fillStyle = important ? this.opts.importantColor : this.opts.color;
       ctx.fillText(p.text, p.x, p.y + p.h / 2);
     }
     ctx.globalAlpha = 1;
@@ -226,9 +234,9 @@ export class LabelLayer {
       if (p.alpha <= 0) continue;
       ctx.globalAlpha = p.alpha;
       ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(10,12,16,0.85)';
+      ctx.strokeStyle = this.opts.halo;
       ctx.strokeText(p.text, p.x, p.y + p.h / 2);
-      ctx.fillStyle = 'rgba(235,238,245,0.95)';
+      ctx.fillStyle = this.opts.color;
       ctx.fillText(p.text, p.x, p.y + p.h / 2);
     }
     ctx.restore();
