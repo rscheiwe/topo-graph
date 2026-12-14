@@ -60,6 +60,7 @@ function defaultSettings() {
     edgeGradient: false,
     dimAlpha: 0.15,
     highlightActive: false,
+    hoverEdgeSoft: false,
     renderScale: 1,
     newDuration: 0.8,
     edgeSplat: true
@@ -91,6 +92,7 @@ function applyStyle(s, o) {
     if (e.gradient !== void 0) r.edgeGradient = e.gradient;
   }
   if (o.highlight?.dimOthers !== void 0) r.dimAlpha = o.highlight.dimOthers;
+  if (o.highlight) r.hoverEdgeSoft = o.highlight.hoverEdge === "soft";
   return r;
 }
 var srgbToLinear = (c) => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);

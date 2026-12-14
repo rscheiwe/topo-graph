@@ -1,6 +1,6 @@
 {
   "name": "topo-graph",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Million-scale 2D/3D graph rendering and editing on WebGPU with WebGL2 fallback",
   "type": "module",
   "sideEffects": false,
@@ -26,5 +26,5 @@
     "react": ">=18",
     "react-dom": ">=18"
   },
-  "gitHead": "98b505a8cfa158308ce85f811b80f6e0c8d7e11f"
+  "gitHead": "fa64160590a95884b9ebd7eba338d2db493af4ae"
 }

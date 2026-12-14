@@ -43,7 +43,7 @@ export function App() {
       quality="auto"
       layout={{ type: 'force', multilevel: true, incremental: { hops: 2 } }}
       labels={{ column: 'label', maxVisible: 2000 }}
-      highlight={{ onHover: 'neighbors', hops: 1, dimOthers: 0.15 }}
+      highlight={{ onHover: 'neighbors', hops: 1, dimOthers: 0.15, hoverEdge: 'soft' }}
       editing={{ addNodeOn: 'dblclick-empty', connectModifier: 'alt' }}
       apiRef={api}
     />

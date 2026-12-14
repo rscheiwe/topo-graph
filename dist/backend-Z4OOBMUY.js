@@ -5,7 +5,7 @@ import {
   NodeFlag,
   PICK_NONE,
   srgbToLinear
-} from "./chunk-LRAAFMVD.js";
+} from "./chunk-EO6AWCCX.js";
 
 // ../core/src/render/shaders/glsl.ts
 var COMMON = (
@@ -18,7 +18,7 @@ uniform mat4 uView, uProj, uViewProj;
 uniform vec4 uViewport;   // w h 1/w 1/h
 uniform vec4 uP0;         // sizeScale, ortho, time, minPx
 uniform vec4 uP1;         // widthScale, edgeOpacity, dimAlpha, curve
-uniform uvec4 uCounts;    // nodeHW, edgeHW, shading, bits
+uniform uvec4 uCounts;    // nodeHW, edgeHW, shading, bits(1 highlightActive, 2 arrows, 8 soft edge hover)
 uniform vec4 uAccent;     // rgb, newDur
 uniform vec4 uBg;
 uniform vec4 uP2;         // ambient, roughness, rim, 0
@@ -175,8 +175,13 @@ void main() {
   vec4 c = unpackColor(aAttr.x);
   float alpha = c.a * uP1.y;
   bool hl = (ef & 8u) != 0u || (emphasized(fs) && emphasized(fd));
-  if ((ef & 1u) != 0u || (ef & 32u) != 0u) { c.rgb = uAccent.rgb; alpha = 1.0; }
-  else if (hlActive()) { alpha = hl ? min(1.0, alpha * 3.0 + 0.35) : alpha * uP1.z * 0.6; }
+  float hlAlpha = min(1.0, alpha * 3.0 + 0.35);
+  // Soft hover (uCounts.w bit 8): the edge's own colour, most of the way from its resting to its
+  // highlighted opacity.
+  bool soft = (ef & 32u) != 0u && (ef & 1u) == 0u && (uCounts.w & 8u) != 0u;
+  if (!soft && ((ef & 1u) != 0u || (ef & 32u) != 0u)) { c.rgb = uAccent.rgb; alpha = 1.0; }
+  else if (hlActive()) { alpha = hl ? hlAlpha : alpha * uP1.z * 0.6; }
+  if (soft && !(hlActive() && hl)) alpha = mix(alpha, hlAlpha, 0.6);
   if ((ef & 64u) != 0u) { c.rgb = mix(c.rgb, uAccent.rgb, 0.7); alpha = max(alpha, 0.85); }
   vColor = vec4(c.rgb, alpha * min(wpx, 1.0));
   vEdge = uint(gl_InstanceID);
@@ -504,7 +509,7 @@ var WebGL2Backend = class _WebGL2Backend {
     gl.uniform4f(L("uP0"), s.sizeScale, m.ortho ? 1 : 0, f.timeSec, s.minPx * this.dpr);
     gl.uniform4f(L("uP1"), s.edgeWidthScale * this.dpr, s.edgeOpacity, srgbToLinear(s.dimAlpha), s.edgeCurve);
     const shading = s.mode === "2d" || s.shading === "flat" ? 1 : 0;
-    gl.uniform4ui(L("uCounts"), this.nodeHW, this.edgeHW, shading, (s.highlightActive ? 1 : 0) | (s.arrows ? 2 : 0));
+    gl.uniform4ui(L("uCounts"), this.nodeHW, this.edgeHW, shading, (s.highlightActive ? 1 : 0) | (s.arrows ? 2 : 0) | (s.hoverEdgeSoft ? 8 : 0));
     const acc = s.accent.map(srgbToLinear), bg = s.background.map(srgbToLinear);
     gl.uniform4f(L("uAccent"), acc[0], acc[1], acc[2], s.newDuration);
     gl.uniform4f(L("uBg"), bg[0], bg[1], bg[2], 1);

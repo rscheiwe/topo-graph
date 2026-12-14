@@ -18,7 +18,7 @@ import {
   defaultSettings,
   packColor,
   parseColor
-} from "./chunk-LRAAFMVD.js";
+} from "./chunk-EO6AWCCX.js";
 
 // ../core/src/store/adjacency.ts
 var DeltaAdjacency = class {
@@ -3005,7 +3005,7 @@ var GraphView = class _GraphView {
     const seeds = [];
     if ((h.onSelect ?? "neighbors") === "neighbors") seeds.push(...this.selectedNodes);
     if ((h.onHover ?? "neighbors") === "neighbors" && this.hovered.kind === "node" && !this.edit.dragging) seeds.push(this.hovered.slot);
-    if (this.hovered.kind === "edge" && (h.onHover ?? "neighbors") !== "none") {
+    if (this.hovered.kind === "edge" && (h.onHover ?? "neighbors") !== "none" && h.hoverEdge !== "soft") {
       const e = this.hovered.slot;
       seeds.push(this.store.edges.src[e], this.store.edges.dst[e]);
     }
@@ -3094,7 +3094,7 @@ async function createBackend(canvas, want) {
   const errors = [];
   if (want === "auto" || want === "webgpu") {
     try {
-      const { WebGPUBackend } = await import("./backend-UE2WRLMQ.js");
+      const { WebGPUBackend } = await import("./backend-HRTB3ZGI.js");
       return await WebGPUBackend.create({ canvas });
     } catch (e) {
       errors.push(`WebGPU: ${e.message}`);
@@ -3102,7 +3102,7 @@ async function createBackend(canvas, want) {
     }
   }
   try {
-    const { WebGL2Backend } = await import("./backend-YFRDH7BC.js");
+    const { WebGL2Backend } = await import("./backend-Z4OOBMUY.js");
     return WebGL2Backend.create({ canvas });
   } catch (e) {
     errors.push(`WebGL2: ${e.message}`);

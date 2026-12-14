@@ -340,6 +340,12 @@ interface HighlightOptions {
     onSelect?: 'none' | 'neighbors';
     hops?: number;
     dimOthers?: number;
+    /**
+     * How a hovered edge is drawn. 'accent' (default): in the accent colour at full opacity, and its
+     * endpoints' neighbourhoods are highlighted. 'soft': in its own colour, between the dimmed and the
+     * highlighted opacity, and nothing else lights up; an edge already highlighted stays as it is.
+     */
+    hoverEdge?: 'accent' | 'soft';
 }
 interface LabelOptions {
     column?: string;
@@ -594,6 +600,8 @@ interface RenderSettings {
     edgeGradient: boolean;
     dimAlpha: number;
     highlightActive: boolean;
+    /** highlight.hoverEdge === 'soft'. */
+    hoverEdgeSoft: boolean;
     renderScale: number;
     newDuration: number;
     /** density-splat sub-3px edges when the graph has > 1.5M edges (T39) */
