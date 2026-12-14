@@ -5,7 +5,7 @@ import {
   NodeFlag,
   PICK_NONE,
   srgbToLinear
-} from "./chunk-EO6AWCCX.js";
+} from "./chunk-WO4BKMB7.js";
 
 // ../core/src/render/shaders/glsl.ts
 var COMMON = (
@@ -22,7 +22,7 @@ uniform uvec4 uCounts;    // nodeHW, edgeHW, shading, bits(1 highlightActive, 2 
 uniform vec4 uAccent;     // rgb, newDur
 uniform vec4 uBg;
 uniform vec4 uP2;         // ambient, roughness, rim, 0
-uniform vec4 uOverride;   // overrideActive
+uniform vec4 uOverride;   // overrideActive, hoverEdgeStrength
 uniform sampler2D uPos;    // RGBA32F, texW wide
 uniform usampler2D uAttr;  // RGBA32UI: color, sizeBits, flags, birthBits
 uniform int uTexW;
@@ -176,12 +176,12 @@ void main() {
   float alpha = c.a * uP1.y;
   bool hl = (ef & 8u) != 0u || (emphasized(fs) && emphasized(fd));
   float hlAlpha = min(1.0, alpha * 3.0 + 0.35);
-  // Soft hover (uCounts.w bit 8): the edge's own colour, most of the way from its resting to its
+  // Soft hover (uCounts.w bit 8): the edge's own colour, hoverEdgeStrength of the way from its resting to its
   // highlighted opacity.
   bool soft = (ef & 32u) != 0u && (ef & 1u) == 0u && (uCounts.w & 8u) != 0u;
   if (!soft && ((ef & 1u) != 0u || (ef & 32u) != 0u)) { c.rgb = uAccent.rgb; alpha = 1.0; }
   else if (hlActive()) { alpha = hl ? hlAlpha : alpha * uP1.z * 0.6; }
-  if (soft && !(hlActive() && hl)) alpha = mix(alpha, hlAlpha, 0.6);
+  if (soft && !(hlActive() && hl)) alpha = mix(alpha, hlAlpha, uOverride.y);
   if ((ef & 64u) != 0u) { c.rgb = mix(c.rgb, uAccent.rgb, 0.7); alpha = max(alpha, 0.85); }
   vColor = vec4(c.rgb, alpha * min(wpx, 1.0));
   vEdge = uint(gl_InstanceID);
@@ -513,6 +513,7 @@ var WebGL2Backend = class _WebGL2Backend {
     const acc = s.accent.map(srgbToLinear), bg = s.background.map(srgbToLinear);
     gl.uniform4f(L("uAccent"), acc[0], acc[1], acc[2], s.newDuration);
     gl.uniform4f(L("uBg"), bg[0], bg[1], bg[2], 1);
+    gl.uniform4f(L("uOverride"), 0, s.hoverEdgeStrength, 0, 0);
     gl.uniform4f(L("uP2"), 0.55, 0.38, s.rim, s.outline ? 1 : 0);
     gl.uniform1i(L("uTexW"), TEX_W);
     gl.activeTexture(gl.TEXTURE0);

@@ -5,7 +5,7 @@ import {
 import {
   PICK_NONE,
   srgbToLinear
-} from "./chunk-EO6AWCCX.js";
+} from "./chunk-WO4BKMB7.js";
 
 // ../core/src/render/shaders/wgsl.ts
 var UNIFORM_FLOATS = 160;
@@ -32,7 +32,7 @@ struct U {
   preview: vec4f,    // srcSlot(as f32), active, dash, snapSlot(-1 none)
   previewPt: vec4f,  // world xyz of pointer end
   p4: vec4f,         // aoEnabled, outlineEnabled, fogEnabled, bloom
-  p5: vec4f,         // overrideActive, labelPx, spare, spare
+  p5: vec4f,         // overrideActive, labelPx, hoverEdgeStrength, spare
 }
 @group(0) @binding(0) var<uniform> u: U;
 
@@ -448,14 +448,14 @@ fn edgeColor(e: u32) -> vec4f {
   let hl = ((f & 8u) != 0u) || (emphasized(fs) && emphasized(fd));
   var alpha = c.a * u.p1.y;
   let hlAlpha = min(1.0, alpha * 3.0 + 0.35);
-  // Soft hover (counts.w bit 8): the edge's own colour, most of the way from its resting to its
+  // Soft hover (counts.w bit 8): the edge's own colour, hoverEdgeStrength of the way from its resting to its
   // highlighted opacity.
   let soft = (f & 32u) != 0u && (f & 1u) == 0u && (u.counts.w & 8u) != 0u;
   if (!soft && ((f & 1u) != 0u || (f & 32u) != 0u)) { c = vec4f(u.accent.rgb, 1.0); alpha = 1.0; }
   else if (highlightActive()) {
     if (hl) { alpha = hlAlpha; } else { alpha *= u.p1.z * 0.6; }
   }
-  if (soft && !(highlightActive() && hl)) { alpha = mix(alpha, hlAlpha, 0.6); }
+  if (soft && !(highlightActive() && hl)) { alpha = mix(alpha, hlAlpha, u.p5.z); }
   if ((f & 64u) != 0u) { c = vec4f(mix(c.rgb, u.accent.rgb, 0.7), c.a); alpha = max(alpha, 0.85); }
   return vec4f(c.rgb, alpha);
 }
@@ -1263,7 +1263,7 @@ var WebGPUBackend = class _WebGPUBackend {
     v4(p ? p.srcSlot : -1, p ? 1 : 0, 0, p ? p.snapSlot : -1);
     v4(p ? p.to[0] : 0, p ? p.to[1] : 0, p ? p.to[2] : 0, 0);
     v4(s.ao ? 1 : 0, s.outline ? 1 : 0, s.fog ? 1 : 0, s.bloom);
-    v4(this.overrideActive ? 1 : 0, this.splat ? 1 : 0, 0, 0);
+    v4(this.overrideActive ? 1 : 0, this.splat ? 1 : 0, s.hoverEdgeStrength, 0);
     this.device.queue.writeBuffer(this.uniform, 0, U);
   }
   writeOverrides(ov) {

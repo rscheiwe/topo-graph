@@ -18,7 +18,7 @@ import {
   defaultSettings,
   packColor,
   parseColor
-} from "./chunk-EO6AWCCX.js";
+} from "./chunk-WO4BKMB7.js";
 
 // ../core/src/store/adjacency.ts
 var DeltaAdjacency = class {
@@ -3094,7 +3094,7 @@ async function createBackend(canvas, want) {
   const errors = [];
   if (want === "auto" || want === "webgpu") {
     try {
-      const { WebGPUBackend } = await import("./backend-HRTB3ZGI.js");
+      const { WebGPUBackend } = await import("./backend-4URDTROC.js");
       return await WebGPUBackend.create({ canvas });
     } catch (e) {
       errors.push(`WebGPU: ${e.message}`);
@@ -3102,7 +3102,7 @@ async function createBackend(canvas, want) {
     }
   }
   try {
-    const { WebGL2Backend } = await import("./backend-Z4OOBMUY.js");
+    const { WebGL2Backend } = await import("./backend-H65WFRK7.js");
     return WebGL2Backend.create({ canvas });
   } catch (e) {
     errors.push(`WebGL2: ${e.message}`);

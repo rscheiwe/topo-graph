@@ -61,6 +61,7 @@ function defaultSettings() {
     dimAlpha: 0.15,
     highlightActive: false,
     hoverEdgeSoft: false,
+    hoverEdgeStrength: 0.8,
     renderScale: 1,
     newDuration: 0.8,
     edgeSplat: true
@@ -93,6 +94,7 @@ function applyStyle(s, o) {
   }
   if (o.highlight?.dimOthers !== void 0) r.dimAlpha = o.highlight.dimOthers;
   if (o.highlight) r.hoverEdgeSoft = o.highlight.hoverEdge === "soft";
+  if (o.highlight?.hoverEdgeStrength !== void 0) r.hoverEdgeStrength = Math.min(1, Math.max(0, o.highlight.hoverEdgeStrength));
   return r;
 }
 var srgbToLinear = (c) => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);

@@ -346,6 +346,8 @@ interface HighlightOptions {
      * highlighted opacity, and nothing else lights up; an edge already highlighted stays as it is.
      */
     hoverEdge?: 'accent' | 'soft';
+    /** With hoverEdge 'soft': how far a hovered edge goes from its resting (0) to its highlighted (1) opacity. Default 0.8. */
+    hoverEdgeStrength?: number;
 }
 interface LabelOptions {
     column?: string;
@@ -602,6 +604,7 @@ interface RenderSettings {
     highlightActive: boolean;
     /** highlight.hoverEdge === 'soft'. */
     hoverEdgeSoft: boolean;
+    hoverEdgeStrength: number;
     renderScale: number;
     newDuration: number;
     /** density-splat sub-3px edges when the graph has > 1.5M edges (T39) */
