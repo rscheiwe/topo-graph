@@ -359,6 +359,12 @@ export interface HighlightOptions {
   onSelect?: 'none' | 'neighbors';
   hops?: number;
   dimOthers?: number;
+  /**
+   * How a hovered edge is drawn. 'accent' (default): in the accent colour at full opacity, and its
+   * endpoints' neighbourhoods are highlighted. 'soft': in its own colour, between the dimmed and the
+   * highlighted opacity, and nothing else lights up; an edge already highlighted stays as it is.
+   */
+  hoverEdge?: 'accent' | 'soft';
 }
 
 export interface LabelOptions {

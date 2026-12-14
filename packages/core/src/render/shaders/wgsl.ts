@@ -14,7 +14,7 @@ struct U {
   viewport: vec4f,   // w, h, 1/w, 1/h
   p0: vec4f,         // sizeScale, ortho, timeSec, minPx
   p1: vec4f,         // widthScale, edgeOpacity, dimAlpha, curve
-  counts: vec4u,     // nodeHW, edgeHW, shading(0 studio,1 flat,2 matcap), bits(1 highlightActive, 2 arrows, 4 gradient)
+  counts: vec4u,     // nodeHW, edgeHW, shading(0 studio,1 flat,2 matcap), bits(1 highlightActive, 2 arrows, 4 gradient, 8 soft edge hover)
   keyDir: vec4f, keyCol: vec4f, fillDir: vec4f, fillCol: vec4f,
   skyCol: vec4f, groundCol: vec4f,
   rimCol: vec4f,     // rgb, rimPow
@@ -441,10 +441,15 @@ fn edgeColor(e: u32) -> vec4f {
   let fs = nflagsOf(s); let fd = nflagsOf(d);
   let hl = ((f & 8u) != 0u) || (emphasized(fs) && emphasized(fd));
   var alpha = c.a * u.p1.y;
-  if ((f & 1u) != 0u || (f & 32u) != 0u) { c = vec4f(u.accent.rgb, 1.0); alpha = 1.0; }
+  let hlAlpha = min(1.0, alpha * 3.0 + 0.35);
+  // Soft hover (counts.w bit 8): the edge's own colour, most of the way from its resting to its
+  // highlighted opacity.
+  let soft = (f & 32u) != 0u && (f & 1u) == 0u && (u.counts.w & 8u) != 0u;
+  if (!soft && ((f & 1u) != 0u || (f & 32u) != 0u)) { c = vec4f(u.accent.rgb, 1.0); alpha = 1.0; }
   else if (highlightActive()) {
-    if (hl) { alpha = min(1.0, alpha * 3.0 + 0.35); } else { alpha *= u.p1.z * 0.6; }
+    if (hl) { alpha = hlAlpha; } else { alpha *= u.p1.z * 0.6; }
   }
+  if (soft && !(highlightActive() && hl)) { alpha = mix(alpha, hlAlpha, 0.6); }
   if ((f & 64u) != 0u) { c = vec4f(mix(c.rgb, u.accent.rgb, 0.7), c.a); alpha = max(alpha, 0.85); }
   return vec4f(c.rgb, alpha);
 }

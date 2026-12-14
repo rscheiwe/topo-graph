@@ -659,7 +659,7 @@ export class GraphView {
     const seeds: number[] = [];
     if ((h.onSelect ?? 'neighbors') === 'neighbors') seeds.push(...this.selectedNodes);
     if ((h.onHover ?? 'neighbors') === 'neighbors' && this.hovered.kind === 'node' && !this.edit.dragging) seeds.push(this.hovered.slot);
-    if (this.hovered.kind === 'edge' && (h.onHover ?? 'neighbors') !== 'none') {
+    if (this.hovered.kind === 'edge' && (h.onHover ?? 'neighbors') !== 'none' && h.hoverEdge !== 'soft') {
       const e = this.hovered.slot;
       seeds.push(this.store.edges.src[e], this.store.edges.dst[e]);
     }

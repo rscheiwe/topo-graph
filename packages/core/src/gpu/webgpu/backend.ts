@@ -478,7 +478,7 @@ export class WebGPUBackend implements RenderBackend {
     v4(s.sizeScale, m.ortho ? 1 : 0, f.timeSec, s.minPx * this.dpr * this.renderScale);
     v4(s.edgeWidthScale * this.dpr * this.renderScale, s.edgeOpacity, srgbToLinear(s.dimAlpha), s.edgeCurve);
     const shading = s.mode === '2d' && s.shading === 'studio' ? 1 : s.shading === 'flat' ? 1 : 0;
-    u4(this.nodeHW, this.edgeHW, shading, (s.highlightActive ? 1 : 0) | (s.arrows ? 2 : 0) | (s.edgeGradient ? 4 : 0));
+    u4(this.nodeHW, this.edgeHW, shading, (s.highlightActive ? 1 : 0) | (s.arrows ? 2 : 0) | (s.edgeGradient ? 4 : 0) | (s.hoverEdgeSoft ? 8 : 0));
     // studio lights in view space
     const n = (x: number, y: number, z: number) => {
       const l = Math.hypot(x, y, z);
