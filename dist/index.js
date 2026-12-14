@@ -18,7 +18,7 @@ import {
   defaultSettings,
   packColor,
   parseColor
-} from "./chunk-WO4BKMB7.js";
+} from "./chunk-5Q6X5NOI.js";
 
 // ../core/src/store/adjacency.ts
 var DeltaAdjacency = class {
@@ -2394,7 +2394,7 @@ var LabelLayer = class {
       p.x = pr[0] - p.w / 2;
       p.y = pr[1] - rpx - p.h / 2 - 4;
       const important = (F[slot] & IMPORTANT) !== 0;
-      const dimmed = this.view.settings.highlightActive && !(F[slot] & (IMPORTANT | NodeFlag.HIGHLIGHT));
+      const dimmed = this.view.settings.highlightActive && !(F[slot] & (IMPORTANT | NodeFlag.HIGHLIGHT | NodeFlag.PATH));
       ctx.globalAlpha = p.alpha * (dimmed ? 0.25 : 1);
       ctx.font = important ? this.opts.font.replace(/^\d+ /, "600 ") : this.opts.font;
       ctx.lineWidth = 3;
@@ -2470,6 +2470,61 @@ var LabelLayer = class {
   }
 };
 
+// ../core/src/highlight/paths.ts
+function shortestPathsTo(g, from, targets, maxHops = 6) {
+  const n = g.nodeHighWater;
+  const want = /* @__PURE__ */ new Set();
+  for (const t of targets) if (t !== from && t >= 0 && t < n) want.add(t);
+  if (from < 0 || from >= n || !want.size) return { nodes: [], edges: [] };
+  const dist = new Int32Array(n).fill(-1);
+  dist[from] = 0;
+  let frontier = [from];
+  const reached = [];
+  let left = want.size;
+  for (let h = 1; h <= maxHops && frontier.length && left > 0; h++) {
+    const next = [];
+    for (const x of frontier) {
+      g.forEachNeighbor(x, (nb) => {
+        if (dist[nb] !== -1) return;
+        dist[nb] = h;
+        next.push(nb);
+        if (want.has(nb)) {
+          reached.push(nb);
+          left--;
+        }
+      });
+    }
+    frontier = next;
+  }
+  if (!reached.length) return { nodes: [], edges: [] };
+  const onPath = new Uint8Array(n);
+  const edges = /* @__PURE__ */ new Set();
+  const nodes = [];
+  const stack = [];
+  for (const t of reached) {
+    if (!onPath[t]) {
+      onPath[t] = 1;
+      nodes.push(t);
+      stack.push(t);
+    }
+  }
+  while (stack.length) {
+    const x = stack.pop();
+    const d = dist[x];
+    if (d <= 0) continue;
+    g.forEachNeighbor(x, (nb, e) => {
+      if (dist[nb] !== d - 1) return;
+      edges.add(e);
+      if (!onPath[nb]) {
+        onPath[nb] = 1;
+        nodes.push(nb);
+        stack.push(nb);
+      }
+    });
+  }
+  return { nodes, edges: [...edges] };
+}
+
 // ../core/src/view.ts
 var now = () => typeof performance !== "undefined" ? performance.now() : Date.now();
 var GraphView = class _GraphView {
@@ -2507,6 +2562,7 @@ var GraphView = class _GraphView {
   sceneBoxTime = 0;
   unsub = [];
   highlightSlots = null;
+  pathSlots = null;
   newSlots = [];
   hoverPickPending = false;
   lastPointer = null;
@@ -2566,6 +2622,7 @@ var GraphView = class _GraphView {
     });
     if (this.opts.background) s.background = cssToRgb(this.opts.background);
     if (this.opts.accent) s.accent = cssToRgb(this.opts.accent);
+    if (this.opts.highlight?.pathColor) s.pathColor = cssToRgb(this.opts.highlight.pathColor);
     s.highlightActive = this.settings.highlightActive;
     this.settings = s;
     this.governor.enabled = (this.opts.quality ?? "auto") === "auto";
@@ -3009,6 +3066,7 @@ var GraphView = class _GraphView {
       const e = this.hovered.slot;
       seeds.push(this.store.edges.src[e], this.store.edges.dst[e]);
     }
+    this.refreshPaths(h);
     const prev = this.highlightSlots;
     if (prev && prev.length) this.store.setNodeFlag(prev, NodeFlag.HIGHLIGHT, false);
     if (!seeds.length) {
@@ -3022,6 +3080,27 @@ var GraphView = class _GraphView {
     this.highlightSlots = slots;
     this.settings.highlightActive = (h.dimOthers ?? 0.15) < 1;
     this.dirtyFrame = true;
+  }
+  /** Hover paths (highlight.paths): shortest paths from the hovered node to the selection. */
+  refreshPaths(h) {
+    const prev = this.pathSlots;
+    if (prev) {
+      this.store.setNodeFlag(prev.nodes, NodeFlag.PATH, false);
+      this.store.setEdgeFlag(prev.edges, EdgeFlag.PATH, false);
+      this.pathSlots = null;
+    }
+    const from = this.hovered.slot;
+    if (!h.paths || this.hovered.kind !== "node" || this.edit.dragging || !this.selectedNodes.size || this.selectedNodes.has(from)) return;
+    const r = shortestPathsTo(
+      { nodeHighWater: this.store.nodeHighWater, forEachNeighbor: (s, fn) => this.store.adjacency.forEachNeighbor(s, fn) },
+      from,
+      this.selectedNodes,
+      h.pathMaxHops ?? 6
+    );
+    if (!r.nodes.length) return;
+    this.store.setNodeFlag(r.nodes, NodeFlag.PATH, true);
+    this.store.setEdgeFlag(r.edges, EdgeFlag.PATH, true);
+    this.pathSlots = r;
   }
   /* ------------------------------------------------- gesture visual state */
   setOverrides(ov) {
@@ -3094,7 +3173,7 @@ async function createBackend(canvas, want) {
   const errors = [];
   if (want === "auto" || want === "webgpu") {
     try {
-      const { WebGPUBackend } = await import("./backend-4URDTROC.js");
+      const { WebGPUBackend } = await import("./backend-E4SI3ONL.js");
       return await WebGPUBackend.create({ canvas });
     } catch (e) {
       errors.push(`WebGPU: ${e.message}`);
@@ -3102,7 +3181,7 @@ async function createBackend(canvas, want) {
     }
   }
   try {
-    const { WebGL2Backend } = await import("./backend-H65WFRK7.js");
+    const { WebGL2Backend } = await import("./backend-F3EUPIJD.js");
     return WebGL2Backend.create({ canvas });
   } catch (e) {
     errors.push(`WebGL2: ${e.message}`);

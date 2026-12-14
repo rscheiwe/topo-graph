@@ -25,6 +25,8 @@ declare const NodeFlag: {
     readonly DIMMED: number;
     readonly DRAGGING: number;
     readonly SNAP_TARGET: number;
+    /** On a hover path to the selection (highlight.paths). */
+    readonly PATH: number;
 };
 declare const EdgeFlag: {
     readonly SELECTED: number;
@@ -35,6 +37,8 @@ declare const EdgeFlag: {
     readonly HOVERED: number;
     readonly NEW: number;
     readonly DIMMED: number;
+    /** On a hover path to the selection (highlight.paths). */
+    readonly PATH: number;
 };
 declare const HEAT_SHIFT = 24;
 declare const HEAT_MASK: number;
@@ -348,6 +352,16 @@ interface HighlightOptions {
     hoverEdge?: 'accent' | 'soft';
     /** With hoverEdge 'soft': how far a hovered edge goes from its resting (0) to its highlighted (1) opacity. Default 0.8. */
     hoverEdgeStrength?: number;
+    /**
+     * With nodes selected, hovering a node that is not selected draws every shortest path from it to
+     * each selected node it can reach (within pathMaxHops) in pathColor. Paths may pass through other
+     * selected nodes. Default false.
+     */
+    paths?: boolean;
+    /** Colour of hover paths (CSS hex or rgb()). Default a blue, #3b82f6. */
+    pathColor?: string;
+    /** Longest hover path, in edges. Default 6. */
+    pathMaxHops?: number;
 }
 interface LabelOptions {
     column?: string;
@@ -605,6 +619,7 @@ interface RenderSettings {
     /** highlight.hoverEdge === 'soft'. */
     hoverEdgeSoft: boolean;
     hoverEdgeStrength: number;
+    pathColor: [number, number, number];
     renderScale: number;
     newDuration: number;
     /** density-splat sub-3px edges when the graph has > 1.5M edges (T39) */
@@ -883,6 +898,7 @@ declare class GraphView {
     private sceneBoxTime;
     private unsub;
     private highlightSlots;
+    private pathSlots;
     private newSlots;
     private hoverPickPending;
     private lastPointer;
@@ -947,6 +963,8 @@ declare class GraphView {
     lassoSelect(polyCss: [number, number][], mode?: 'replace' | 'add'): Promise<Uint32Array<ArrayBufferLike>>;
     /** k-hop highlight from hovered/selected nodes (spec F13, P8). */
     refreshHighlight(): void;
+    /** Hover paths (highlight.paths): shortest paths from the hovered node to the selection. */
+    private refreshPaths;
     setOverrides(ov: Map<number, [number, number, number]> | null): void;
     setPreview(p: FrameInput['preview']): void;
     screenshot(scale?: number): Promise<Blob | null>;

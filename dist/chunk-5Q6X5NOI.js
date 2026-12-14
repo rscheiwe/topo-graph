@@ -9,7 +9,9 @@ var NodeFlag = {
   NEW: 1 << 6,
   DIMMED: 1 << 7,
   DRAGGING: 1 << 8,
-  SNAP_TARGET: 1 << 9
+  SNAP_TARGET: 1 << 9,
+  /** On a hover path to the selection (highlight.paths). */
+  PATH: 1 << 10
 };
 var EdgeFlag = {
   SELECTED: 1 << 0,
@@ -19,7 +21,9 @@ var EdgeFlag = {
   DEAD: 1 << 4,
   HOVERED: 1 << 5,
   NEW: 1 << 6,
-  DIMMED: 1 << 7
+  DIMMED: 1 << 7,
+  /** On a hover path to the selection (highlight.paths). */
+  PATH: 1 << 8
 };
 var HEAT_SHIFT = 24;
 var HEAT_MASK = 255 << HEAT_SHIFT;
@@ -62,6 +66,7 @@ function defaultSettings() {
     highlightActive: false,
     hoverEdgeSoft: false,
     hoverEdgeStrength: 0.8,
+    pathColor: [0.231, 0.51, 0.965],
     renderScale: 1,
     newDuration: 0.8,
     edgeSplat: true
