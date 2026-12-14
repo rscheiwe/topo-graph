@@ -3,7 +3,7 @@
  * (the build-time #include of the spec, done with template strings).
  */
 
-export const UNIFORM_FLOATS = 160; // 640 bytes
+export const UNIFORM_FLOATS = 164; // 656 bytes
 
 export const PRELUDE = /* wgsl */ `
 struct U {
@@ -27,12 +27,14 @@ struct U {
   previewPt: vec4f,  // world xyz of pointer end
   p4: vec4f,         // aoEnabled, outlineEnabled, fogEnabled, bloom
   p5: vec4f,         // overrideActive, labelPx, hoverEdgeStrength, spare
+  path: vec4f,       // hover-path colour (linear rgb), 0
 }
 @group(0) @binding(0) var<uniform> u: U;
 
 const F_SELECTED: u32 = 1u; const F_HIDDEN: u32 = 2u; const F_PINNED: u32 = 4u; const F_HIGHLIGHT: u32 = 8u;
 const F_DEAD: u32 = 16u; const F_HOVERED: u32 = 32u; const F_NEW: u32 = 64u; const F_DIMMED: u32 = 128u;
-const F_DRAGGING: u32 = 256u; const F_SNAP: u32 = 512u;
+const F_DRAGGING: u32 = 256u; const F_SNAP: u32 = 512u; const F_PATH: u32 = 1024u;
+const E_PATH: u32 = 256u;
 const E_DIRECTED: u32 = 4u;
 const PICK_EDGE_BIT: u32 = 0x80000000u;
 const PICK_NONE: u32 = 0xffffffffu;
@@ -149,7 +151,7 @@ fn edgeVisible(e: u32) -> bool {
     let lenPx = length((nb.xy - na.xy) * 0.5 * u.viewport.xy);
     if (lenPx < 0.35) { return false; }
     // density splatting (T39): tiny edges in very dense views accumulate into a half-res buffer
-    if (u.p5.y > 0.5 && lenPx < 3.0 && (f & 0x69u) == 0u && !emphasized(nflagsOf(s)) && !emphasized(nflagsOf(d))) {
+    if (u.p5.y > 0.5 && lenPx < 3.0 && (f & 0x169u) == 0u && !emphasized(nflagsOf(s)) && !emphasized(nflagsOf(d))) {
       let mid = (na.xy + nb.xy) * 0.5;
       let hw = vec2u(u32(ceil(u.viewport.x * 0.5)), u32(ceil(u.viewport.y * 0.5)));
       let px = vec2i((mid * vec2f(0.5, -0.5) + 0.5) * vec2f(hw));
@@ -291,7 +293,8 @@ fn shade(id: u32, n: vec3f, v: vec3f, fresh: f32) -> vec3f {
   if ((f & F_SELECTED) != 0u) { L = mix(L, u.accent.rgb, 0.25) + u.accent.rgb * pow(1.0 - max(dot(n, v), 0.0), 2.0) * 1.5; }
   if ((f & (F_HOVERED | F_SNAP)) != 0u) { L = L * 1.25 + u.accent.rgb * pow(1.0 - max(dot(n, v), 0.0), 2.0) * 1.2; }
   if (fresh > 0.0) { L = mix(L, u.accent.rgb * 1.6, fresh * 0.6); }
-  if (highlightActive() && !emphasized(f)) { L = mix(u.bg.rgb, L, u.p1.z); }
+  if ((f & F_PATH) != 0u && (f & F_SELECTED) == 0u) { L = mix(L, u.path.rgb, 0.7); }
+  if (highlightActive() && !emphasized(f) && (f & F_PATH) == 0u) { L = mix(u.bg.rgb, L, u.p1.z); }
   if ((f & F_DIMMED) != 0u) { L = mix(u.bg.rgb, L, u.p1.z); }
   return L;
 }
@@ -450,6 +453,7 @@ fn edgeColor(e: u32) -> vec4f {
     if (hl) { alpha = hlAlpha; } else { alpha *= u.p1.z * 0.6; }
   }
   if (soft && !(highlightActive() && hl)) { alpha = mix(alpha, hlAlpha, u.p5.z); }
+  if ((f & E_PATH) != 0u && (f & 1u) == 0u) { c = vec4f(u.path.rgb, 1.0); alpha = 1.0; }
   if ((f & 64u) != 0u) { c = vec4f(mix(c.rgb, u.accent.rgb, 0.7), c.a); alpha = max(alpha, 0.85); }
   return vec4f(c.rgb, alpha);
 }

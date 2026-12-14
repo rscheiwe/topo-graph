@@ -27,6 +27,7 @@ import { Emitter } from './util/emitter';
 import { EditController } from './edit/controller';
 import { QualityGovernor } from './quality/governor';
 import { LabelLayer } from './labels/layer';
+import { shortestPathsTo } from './highlight/paths';
 
 export interface GraphViewOptions {
   mode?: RenderMode;
@@ -101,6 +102,7 @@ export class GraphView {
   private sceneBoxTime = 0;
   private unsub: (() => void)[] = [];
   private highlightSlots: Uint32Array | null = null;
+  private pathSlots: { nodes: number[]; edges: number[] } | null = null;
   private newSlots: { slot: number; edge: boolean; t: number }[] = [];
   private hoverPickPending = false;
   private lastPointer: { x: number; y: number } | null = null;
@@ -172,6 +174,7 @@ export class GraphView {
     });
     if (this.opts.background) s.background = cssToRgb(this.opts.background);
     if (this.opts.accent) s.accent = cssToRgb(this.opts.accent);
+    if (this.opts.highlight?.pathColor) s.pathColor = cssToRgb(this.opts.highlight.pathColor);
     s.highlightActive = this.settings.highlightActive;
     this.settings = s;
     this.governor.enabled = (this.opts.quality ?? 'auto') === 'auto';
@@ -663,6 +666,7 @@ export class GraphView {
       const e = this.hovered.slot;
       seeds.push(this.store.edges.src[e], this.store.edges.dst[e]);
     }
+    this.refreshPaths(h);
     const prev = this.highlightSlots;
     if (prev && prev.length) this.store.setNodeFlag(prev, NodeFlag.HIGHLIGHT, false);
     if (!seeds.length) {
@@ -676,6 +680,25 @@ export class GraphView {
     this.highlightSlots = slots;
     this.settings.highlightActive = (h.dimOthers ?? 0.15) < 1;
     this.dirtyFrame = true;
+  }
+
+  /** Hover paths (highlight.paths): shortest paths from the hovered node to the selection. */
+  private refreshPaths(h: HighlightOptions) {
+    const prev = this.pathSlots;
+    if (prev) {
+      this.store.setNodeFlag(prev.nodes, NodeFlag.PATH, false);
+      this.store.setEdgeFlag(prev.edges, EdgeFlag.PATH, false);
+      this.pathSlots = null;
+    }
+    const from = this.hovered.slot;
+    if (!h.paths || this.hovered.kind !== 'node' || this.edit.dragging || !this.selectedNodes.size || this.selectedNodes.has(from)) return;
+    const r = shortestPathsTo(
+      { nodeHighWater: this.store.nodeHighWater, forEachNeighbor: (s, fn) => this.store.adjacency.forEachNeighbor(s, fn) },
+      from, this.selectedNodes, h.pathMaxHops ?? 6);
+    if (!r.nodes.length) return;
+    this.store.setNodeFlag(r.nodes, NodeFlag.PATH, true);
+    this.store.setEdgeFlag(r.edges, EdgeFlag.PATH, true);
+    this.pathSlots = r;
   }
 
   /* ------------------------------------------------- gesture visual state */

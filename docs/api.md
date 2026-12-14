@@ -34,7 +34,7 @@ Every mutation goes through `store.apply(command)`: `addNodes`, `addEdges`, `rem
 | `nodeStyle` | `{ shading: 'studio' \| 'flat', ao, outline: { width } \| false, rim, sizeScale, minPx }` |
 | `edgeStyle` | `{ curve, arrows: 'auto' \| 'always' \| 'never', opacity, widthPx, gradient }` |
 | `labels` | `{ column, maxVisible, priority: 'size' \| 'degree' \| column, font }` or `false` |
-| `highlight` | `{ onHover, onSelect: 'neighbors' \| 'none', hops, dimOthers, hoverEdge: 'accent' \| 'soft' }`. `hoverEdge: 'soft'` draws a hovered edge in its own colour at a mid opacity and highlights nothing else; `hoverEdgeStrength` (0–1, default 0.8) sets how dark it gets |
+| `highlight` | `{ onHover, onSelect: 'neighbors' \| 'none', hops, dimOthers, hoverEdge: 'accent' \| 'soft' }`. `hoverEdge: 'soft'` draws a hovered edge in its own colour at a mid opacity and highlights nothing else; `hoverEdgeStrength` (0–1, default 0.8) sets how dark it gets. `paths: true`: with nodes selected, hovering another node draws its shortest paths to the selection in `pathColor` (default `#3b82f6`), up to `pathMaxHops` (default 6) |
 | `editing` | `{ addNodeOn, connectOn, connectModifier, connectToNew, deleteKeys, isValidConnection, onBeforeDelete, createNode, keepPinOnRelease }` or `false` |
 | `overlay` | `{ max = 200, minRadiusPx, render: (node) => ReactNode }` — real React components for a bounded set of nodes |
 | events | `onNodeClick`, `onNodeDoubleClick`, `onNodeContextMenu`, `onEdgeClick`, `onBackgroundClick`, `onHover`, `onSelectionChange`, `onReady`, `onError`, `onFallback` |

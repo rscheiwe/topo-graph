@@ -166,7 +166,7 @@ export class LabelLayer {
       p.x = pr[0] - p.w / 2;
       p.y = pr[1] - rpx - p.h / 2 - 4;
       const important = (F[slot] & IMPORTANT) !== 0;
-      const dimmed = this.view.settings.highlightActive && !(F[slot] & (IMPORTANT | NodeFlag.HIGHLIGHT));
+      const dimmed = this.view.settings.highlightActive && !(F[slot] & (IMPORTANT | NodeFlag.HIGHLIGHT | NodeFlag.PATH));
       ctx.globalAlpha = p.alpha * (dimmed ? 0.25 : 1);
       ctx.font = important ? this.opts.font.replace(/^\d+ /, '600 ') : this.opts.font;
       ctx.lineWidth = 3;

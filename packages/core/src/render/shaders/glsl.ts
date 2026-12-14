@@ -13,11 +13,12 @@ uniform vec4 uAccent;     // rgb, newDur
 uniform vec4 uBg;
 uniform vec4 uP2;         // ambient, roughness, rim, 0
 uniform vec4 uOverride;   // overrideActive, hoverEdgeStrength
+uniform vec4 uPath;       // hover-path colour (linear rgb), 0
 uniform sampler2D uPos;    // RGBA32F, texW wide
 uniform usampler2D uAttr;  // RGBA32UI: color, sizeBits, flags, birthBits
 uniform int uTexW;
 
-const uint F_SELECTED = 1u, F_HIDDEN = 2u, F_HIGHLIGHT = 8u, F_DEAD = 16u, F_HOVERED = 32u, F_NEW = 64u, F_DIMMED = 128u, F_DRAGGING = 256u, F_SNAP = 512u;
+const uint F_SELECTED = 1u, F_HIDDEN = 2u, F_HIGHLIGHT = 8u, F_DEAD = 16u, F_HOVERED = 32u, F_NEW = 64u, F_DIMMED = 128u, F_DRAGGING = 256u, F_SNAP = 512u, F_PATH = 1024u, E_PATH = 256u;
 
 ivec2 texel(uint i) { return ivec2(int(i) % uTexW, int(i) / uTexW); }
 vec3 nodePos(uint i) { return texelFetch(uPos, texel(i), 0).xyz; }
@@ -106,7 +107,8 @@ void main() {
   if ((f & F_SELECTED) != 0u) L = mix(L, uAccent.rgb, 0.25) + uAccent.rgb * rim * 1.5;
   if ((f & (F_HOVERED | F_SNAP)) != 0u) L = L * 1.25 + uAccent.rgb * rim * 1.2;
   if (vFresh > 0.0) L = mix(L, uAccent.rgb * 1.6, vFresh * 0.6);
-  if ((hlActive() && !emphasized(f)) || (f & F_DIMMED) != 0u) L = mix(uBg.rgb, L, uP1.z);
+  if ((f & F_PATH) != 0u && (f & F_SELECTED) == 0u) L = mix(L, uPath.rgb, 0.7);
+  if ((hlActive() && !emphasized(f) && (f & F_PATH) == 0u) || (f & F_DIMMED) != 0u) L = mix(uBg.rgb, L, uP1.z);
   if (uP2.w > 0.5) L *= 1.0 - 0.55 * (1.0 - smoothstep(0.5, 2.0, edgePx));
   vec4 clip = uProj * vec4(hit, 1.0);
   gl_FragDepth = (clip.z / clip.w) * 0.5 + 0.5;
@@ -166,6 +168,7 @@ void main() {
   if (!soft && ((ef & 1u) != 0u || (ef & 32u) != 0u)) { c.rgb = uAccent.rgb; alpha = 1.0; }
   else if (hlActive()) { alpha = hl ? hlAlpha : alpha * uP1.z * 0.6; }
   if (soft && !(hlActive() && hl)) alpha = mix(alpha, hlAlpha, uOverride.y);
+  if ((ef & E_PATH) != 0u && (ef & 1u) == 0u) { c.rgb = uPath.rgb; alpha = 1.0; }
   if ((ef & 64u) != 0u) { c.rgb = mix(c.rgb, uAccent.rgb, 0.7); alpha = max(alpha, 0.85); }
   vColor = vec4(c.rgb, alpha * min(wpx, 1.0));
   vEdge = uint(gl_InstanceID);

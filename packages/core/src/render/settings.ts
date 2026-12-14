@@ -30,6 +30,7 @@ export interface RenderSettings {
   /** highlight.hoverEdge === 'soft'. */
   hoverEdgeSoft: boolean;
   hoverEdgeStrength: number;
+  pathColor: [number, number, number]; // sRGB 0..1
   renderScale: number;
   newDuration: number; // seconds of "new" accent
   /** density-splat sub-3px edges when the graph has > 1.5M edges (T39) */
@@ -72,6 +73,7 @@ export function defaultSettings(): RenderSettings {
     highlightActive: false,
     hoverEdgeSoft: false,
     hoverEdgeStrength: 0.8,
+    pathColor: [0.231, 0.51, 0.965],
     renderScale: 1,
     newDuration: 0.8,
     edgeSplat: true,

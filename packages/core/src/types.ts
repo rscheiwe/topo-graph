@@ -26,6 +26,8 @@ export const NodeFlag = {
   DIMMED: 1 << 7,
   DRAGGING: 1 << 8,
   SNAP_TARGET: 1 << 9,
+  /** On a hover path to the selection (highlight.paths). */
+  PATH: 1 << 10,
 } as const;
 
 export const EdgeFlag = {
@@ -37,6 +39,8 @@ export const EdgeFlag = {
   HOVERED: 1 << 5,
   NEW: 1 << 6,
   DIMMED: 1 << 7,
+  /** On a hover path to the selection (highlight.paths). */
+  PATH: 1 << 8,
 } as const;
 
 export const HEAT_SHIFT = 24;
@@ -367,6 +371,16 @@ export interface HighlightOptions {
   hoverEdge?: 'accent' | 'soft';
   /** With hoverEdge 'soft': how far a hovered edge goes from its resting (0) to its highlighted (1) opacity. Default 0.8. */
   hoverEdgeStrength?: number;
+  /**
+   * With nodes selected, hovering a node that is not selected draws every shortest path from it to
+   * each selected node it can reach (within pathMaxHops) in pathColor. Paths may pass through other
+   * selected nodes. Default false.
+   */
+  paths?: boolean;
+  /** Colour of hover paths (CSS hex or rgb()). Default a blue, #3b82f6. */
+  pathColor?: string;
+  /** Longest hover path, in edges. Default 6. */
+  pathMaxHops?: number;
 }
 
 export interface LabelOptions {
