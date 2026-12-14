@@ -29,6 +29,7 @@ export interface RenderSettings {
   highlightActive: boolean;
   /** highlight.hoverEdge === 'soft'. */
   hoverEdgeSoft: boolean;
+  hoverEdgeStrength: number;
   renderScale: number;
   newDuration: number; // seconds of "new" accent
   /** density-splat sub-3px edges when the graph has > 1.5M edges (T39) */
@@ -70,6 +71,7 @@ export function defaultSettings(): RenderSettings {
     dimAlpha: 0.15,
     highlightActive: false,
     hoverEdgeSoft: false,
+    hoverEdgeStrength: 0.8,
     renderScale: 1,
     newDuration: 0.8,
     edgeSplat: true,
@@ -106,6 +108,7 @@ export function applyStyle(
   }
   if (o.highlight?.dimOthers !== undefined) r.dimAlpha = o.highlight.dimOthers;
   if (o.highlight) r.hoverEdgeSoft = o.highlight.hoverEdge === 'soft';
+  if (o.highlight?.hoverEdgeStrength !== undefined) r.hoverEdgeStrength = Math.min(1, Math.max(0, o.highlight.hoverEdgeStrength));
   return r;
 }
 

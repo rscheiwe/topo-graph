@@ -1,6 +1,6 @@
 {
   "name": "@topo-graph/core",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Million-scale 2D/3D graph rendering and editing on WebGPU with WebGL2 fallback",
   "type": "module",
   "sideEffects": false,

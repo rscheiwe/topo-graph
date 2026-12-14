@@ -7,4 +7,8 @@ describe('highlight.hoverEdge', () => {
     expect(applyStyle(defaultSettings(), { highlight: { hoverEdge: 'soft' } }).hoverEdgeSoft).toBe(true);
     expect(applyStyle(defaultSettings(), { highlight: { hoverEdge: 'accent' } }).hoverEdgeSoft).toBe(false);
   });
+  it('hoverEdgeStrength defaults to 0.8 and is clamped', () => {
+    expect(defaultSettings().hoverEdgeStrength).toBe(0.8);
+    expect(applyStyle(defaultSettings(), { highlight: { hoverEdgeStrength: 1.4 } }).hoverEdgeStrength).toBe(1);
+  });
 });

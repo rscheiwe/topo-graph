@@ -365,6 +365,8 @@ export interface HighlightOptions {
    * highlighted opacity, and nothing else lights up; an edge already highlighted stays as it is.
    */
   hoverEdge?: 'accent' | 'soft';
+  /** With hoverEdge 'soft': how far a hovered edge goes from its resting (0) to its highlighted (1) opacity. Default 0.8. */
+  hoverEdgeStrength?: number;
 }
 
 export interface LabelOptions {

@@ -501,7 +501,7 @@ export class WebGPUBackend implements RenderBackend {
     v4(p ? p.srcSlot : -1, p ? 1 : 0, 0, p ? p.snapSlot : -1);
     v4(p ? p.to[0] : 0, p ? p.to[1] : 0, p ? p.to[2] : 0, 0);
     v4(s.ao ? 1 : 0, s.outline ? 1 : 0, s.fog ? 1 : 0, s.bloom);
-    v4(this.overrideActive ? 1 : 0, this.splat ? 1 : 0, 0, 0);
+    v4(this.overrideActive ? 1 : 0, this.splat ? 1 : 0, s.hoverEdgeStrength, 0);
     this.device.queue.writeBuffer(this.uniform, 0, U);
   }
 
